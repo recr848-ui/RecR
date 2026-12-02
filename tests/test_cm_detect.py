@@ -110,6 +110,21 @@ def test_chapters_alternate_program_and_cm():
     assert chapters_for([{'kind': "曲", 'start': 0, 'end': 100}], 600) == []
 
 
+def test_cm_length_gap_between_known_cms_is_cm():
+    def region(start, end, longest=None):
+        return {'start': start, 'end': end, 'longest': longest or end - start}
+
+    # 既知のCMに挟まれた55秒（提供CMなど）はCMとしてつなぐ。単独では短い頭の部分も含める
+    merged = cm_detect.merge_blocks([region(100, 106), region(161, 170), region(175, 190)])
+    assert merged == [{'kind': "CM", 'start': 100, 'end': 190}]
+    # CM2本分を超える間は番組とみなし、つながない
+    apart = cm_detect.merge_blocks([region(100, 130), region(230, 260)])
+    assert [(b['start'], b['end']) for b in apart] == [(100, 130), (230, 260)]
+    # 曲との間はつながない
+    song = cm_detect.merge_blocks([region(100, 130), region(160, 300, longest=140)])
+    assert [b['kind'] for b in song] == ["CM", "曲"]
+
+
 def _make_m4a(path, seconds=6):
     out = av.open(str(path), "w", format="ipod")
     stream = out.add_stream("aac", rate=48000)
