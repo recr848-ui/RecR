@@ -48,6 +48,7 @@ class RecordTabMixin:
         )
         station_combo.grid(row=0, column=1, sticky=tk.EW, padx=5)
         station_frame.columnconfigure(1, weight=1)
+        self.recording_station_combo = station_combo
 
         # 録音時間フレーム
         duration_frame = ttk.LabelFrame(left_frame, text="録音設定", padding=10)
@@ -250,7 +251,7 @@ class RecordTabMixin:
         else:
             messagebox.showerror(
                 "録音エラー",
-                f"{station} の録音を開始できませんでした。\n通信状況をご確認ください。"
+                f"{station} の録音を開始できませんでした。\n{self._start_failure_hint(station)}"
             )
 
     def stop_recording(self):
@@ -285,8 +286,7 @@ class RecordTabMixin:
         else:
             messagebox.showerror(
                 "再生エラー",
-                f"{station} の再生を開始できませんでした。\n"
-                "対応していない局か、通信状況をご確認ください。"
+                f"{station} の再生を開始できませんでした。\n{self._start_failure_hint(station)}"
             )
 
     def stop_playback(self):

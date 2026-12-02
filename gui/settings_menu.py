@@ -93,11 +93,8 @@ class SettingsMenuMixin:
         settings_menu.add_separator()
 
         default_station_menu = tk.Menu(settings_menu, tearoff=0)
-        for station in self.manager.get_stations():
-            default_station_menu.add_radiobutton(
-                label=station, variable=self.default_station_var,
-                value=station, command=self._on_default_station_changed
-            )
+        self.default_station_menu = default_station_menu
+        self._build_default_station_menu()
         settings_menu.add_cascade(label="起動時のデフォルト局", menu=default_station_menu)
 
         settings_menu.add_command(
@@ -157,6 +154,15 @@ class SettingsMenuMixin:
             help_menu,
         ]
         self._apply_menu_theme()
+
+    def _build_default_station_menu(self):
+        """「起動時のデフォルト局」メニューを今の局一覧で作り直す（エリアが変わったときにも呼ぶ）"""
+        self.default_station_menu.delete(0, tk.END)
+        for station in self.manager.get_stations():
+            self.default_station_menu.add_radiobutton(
+                label=station, variable=self.default_station_var,
+                value=station, command=self._on_default_station_changed
+            )
 
     def _show_version(self):
         """メニュー「ヘルプ」→「バージョン情報」: 版数を表示する"""

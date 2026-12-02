@@ -46,18 +46,10 @@ class SearchPanelMixin:
             button_row, text="全解除", command=lambda: self._set_all_search_stations(False)
         ).pack(side=tk.LEFT, padx=5)
 
-        checkbox_grid = ttk.Frame(stations_frame)
-        checkbox_grid.pack(fill=tk.X, pady=(5, 0))
-
+        self.search_station_grid = ttk.Frame(stations_frame)
+        self.search_station_grid.pack(fill=tk.X, pady=(5, 0))
         self.search_station_vars = {}
-        stations = self.manager.get_stations()
-        columns = 5
-        for i, station in enumerate(stations):
-            var = tk.BooleanVar(value=True)
-            self.search_station_vars[station] = var
-            ttk.Checkbutton(
-                checkbox_grid, text=station, variable=var
-            ).grid(row=i // columns, column=i % columns, sticky=tk.W, padx=5, pady=2)
+        self._build_search_station_checkboxes()
 
         # 検索結果一覧
         results_frame = ttk.LabelFrame(parent, text="検索結果", padding=5)
@@ -87,6 +79,23 @@ class SearchPanelMixin:
 
         self.search_results_tree.bind("<<TreeviewSelect>>", self._on_search_result_select)
         self._search_result_map = {}
+
+    def _build_search_station_checkboxes(self):
+        """対象局のチェックボックスを今の局一覧で作り直す（エリアが変わったときにも呼ぶ）
+
+        前からある局はチェック状態を引き継ぎ、新しく加わった局はチェックありにする
+        """
+        previous = {station: var.get() for station, var in self.search_station_vars.items()}
+        for child in self.search_station_grid.winfo_children():
+            child.destroy()
+        self.search_station_vars = {}
+        columns = 5
+        for i, station in enumerate(self.manager.get_stations()):
+            var = tk.BooleanVar(value=previous.get(station, True))
+            self.search_station_vars[station] = var
+            ttk.Checkbutton(
+                self.search_station_grid, text=station, variable=var
+            ).grid(row=i // columns, column=i % columns, sticky=tk.W, padx=5, pady=2)
 
     def _set_all_search_stations(self, checked):
         for var in self.search_station_vars.values():

@@ -42,6 +42,13 @@ class PlaybackMixin:
 
         try:
             auth_token = self._ensure_authenticated()
+            if not self.is_station_in_area(station_name):
+                # 認証でエリアが変わったと分かり、この局が聴けなくなった（配信URLは403になる）
+                logger.warning(
+                    f"再生開始失敗: {station_name} は現在のエリア（{self.area_name}）では聴けません"
+                    "（接続元のエリアが変わった可能性があります）"
+                )
+                return False
             playlist_base_url = self._get_live_playlist_url(station_id)
         except Exception:
             logger.exception(f"Error preparing live stream for {station_name}")

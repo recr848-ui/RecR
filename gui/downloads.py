@@ -107,7 +107,7 @@ class DownloadsMixin:
             self._unregister_active_download(key)
             messagebox.showerror(
                 "タイムフリー",
-                f"{station} の「{title}」を取得できませんでした。\n通信状況をご確認ください。"
+                f"{station} の「{title}」を取得できませんでした。\n{self._start_failure_hint(station)}"
             )
 
     def _on_timefree_download_complete(self, key, station, title, had_data, output_path, error,

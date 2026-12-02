@@ -46,6 +46,12 @@ def shared_root():
 def app(monkeypatch, tmp_path, shared_root):
     """ネットワークを一切使わない、実Tkウィンドウ上のRecRAppインスタンス"""
     monkeypatch.setattr(RadikoManager, "_detect_area_stations", lambda self: None)
+
+    def offline_authenticate(self):
+        raise ConnectionError("テストではradikoに接続しない")
+
+    # エリアの判定し直し（定期チェック・予約開始前の確認）でも実際に接続しない
+    monkeypatch.setattr(RadikoManager, "_authenticate", offline_authenticate)
     monkeypatch.setattr(
         RadikoManager, "get_program_schedule", lambda self, station, days=10: []
     )
@@ -113,6 +119,7 @@ def app(monkeypatch, tmp_path, shared_root):
         "_eq_update_job",
         "_recording_watch_job",
         "_rec_blink_job",
+        "_area_check_job",
     ):
         job = getattr(recr_app, job_attr, None)
         if job:
@@ -1197,3 +1204,107 @@ def test_overlapping_reservation_does_not_cut_running_recording(app, monkeypatch
     )
     app._check_due_reservations()
     assert stopped == [] and started == []
+
+
+# --- 接続元のエリアが変わったとき ----------------------------------------------------
+
+FUKUOKA_STATIONS = {"RKBラジオ": "RKB", "KBCラジオ": "KBC", "NHK-FM": "JOAK-FM"}
+
+
+def _move_to_fukuoka(app, monkeypatch):
+    """以後の認証で、接続元が福岡（JP40）と判定されるようにする"""
+    monkeypatch.setattr(app.manager, "_authenticate", lambda: ("JP40", "福岡県", "token"))
+    monkeypatch.setattr(
+        app.manager, "_fetch_area_station_mapping", lambda area_id: dict(FUKUOKA_STATIONS)
+    )
+
+
+def _add_due_tokyo_reservation(app):
+    """福岡では聴けない局（TBS）の、今ちょうど開始時刻を迎えた予約"""
+    reservation_id = _add_due_reservation(app)["id"]
+    app.manager.update_reservation(reservation_id, {"station": "TBS"})
+    return app.manager.get_reservation(reservation_id)
+
+
+def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
+    app.recording_station_var.set("TBS")
+    app.search_station_vars["NHK-FM"].set(False)
+    _move_to_fukuoka(app, monkeypatch)
+
+    assert app.manager.refresh_area() is True
+    app.root.update()
+
+    stations = list(FUKUOKA_STATIONS)
+    assert "福岡県（JP40）" in app.area_label.cget("text")
+    for combo in (app.top_bar_station_combo, app.recording_station_combo, app.schedule_station_combo):
+        assert list(combo.cget("values")) == stations
+    assert list(app.search_station_vars) == stations
+    # 前からある局はチェック状態を引き継ぐ
+    assert app.search_station_vars["NHK-FM"].get() is False
+    assert app.search_station_vars["RKBラジオ"].get() is True
+    menu = app.default_station_menu
+    assert [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)] == stations
+    # 新しいエリアに無い局を選んでいたら、新しいエリアの局に切り替わる
+    assert app.recording_station_var.get() == "NHK-FM"
+
+
+def test_reservation_start_stops_retrying_when_area_changed(app, monkeypatch):
+    """開始時の認証でエリア外と分かった予約は、番組終了まで再試行し続けない"""
+    reservation = _add_due_tokyo_reservation(app)
+    _move_to_fukuoka(app, monkeypatch)
+    warnings = []
+    monkeypatch.setattr(app, "_notify_reservation_warning", warnings.append)
+    calls = _record_after_calls(app, monkeypatch)
+
+    app._check_due_reservations()
+
+    assert not [c for c in calls if c[1] == app._resume_reservation_recording]
+    assert app.manager.get_reservation(reservation["id"])["last_result"] == "failed"
+    assert len(warnings) == 1 and "福岡県" in warnings[0]
+
+
+def test_due_reservation_rechecks_area_before_giving_up(app, monkeypatch):
+    """オフライン起動で関東の局一覧のままでも、予約の局が本来のエリアにあれば録音する"""
+    reservation = _add_due_reservation(app)
+    app.manager.update_reservation(reservation["id"], {"station": "RKBラジオ"})
+    assert not app.manager.is_station_in_area("RKBラジオ")
+    _move_to_fukuoka(app, monkeypatch)
+    started = []
+    monkeypatch.setattr(
+        app.manager, "start_recording", lambda station, *a, **k: started.append(station) or (True, "x.aac")
+    )
+    monkeypatch.setattr(app, "_register_active_recording", lambda *a, **k: None)
+    monkeypatch.setattr(app, "_watch_background_recording", lambda *a, **k: None)
+    _record_after_calls(app, monkeypatch)
+
+    app._check_due_reservations()
+
+    assert started == ["RKBラジオ"]
+
+
+def test_interrupted_recording_outside_new_area_does_not_resume(app, monkeypatch):
+    reservation = _add_due_tokyo_reservation(app)
+    occurrence = datetime.now().date().isoformat()
+    _move_to_fukuoka(app, monkeypatch)
+    app.manager.refresh_area()
+    warnings = []
+    monkeypatch.setattr(app, "_notify_reservation_warning", warnings.append)
+    calls = _record_after_calls(app, monkeypatch)
+
+    app._on_reservation_recording_complete(
+        reservation["id"], occurrence, reservation["station"], False, "x.aac",
+        "403 Client Error: Forbidden", datetime.now() + timedelta(minutes=30),
+    )
+
+    assert not [c for c in calls if c[1] == app._resume_reservation_recording]
+    assert app._reservation_resume_state == {}
+    assert len(warnings) == 1 and "福岡県" in warnings[0]
+
+
+def test_start_failure_hint_names_area_only_for_out_of_area_station(app, monkeypatch):
+    _move_to_fukuoka(app, monkeypatch)
+    app.manager.refresh_area()
+    app.root.update()
+
+    assert "現在のエリア（福岡県）では聴けません" in app._start_failure_hint("TBS")
+    assert app._start_failure_hint("RKBラジオ") == "通信状況をご確認ください。"

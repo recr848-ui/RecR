@@ -71,6 +71,7 @@ class FakeManager:
         self.station_mapping = dict(MAPPING)
         self.timefree_parallel_splits = 4
         self.area_id = "JP13"
+        self.area_name = "東京都"
         self.segments = segments
         self.reservations = list(reservations)
         self.schedules = {}
@@ -80,6 +81,9 @@ class FakeManager:
 
     def _ensure_authenticated(self):
         return "token"
+
+    def is_station_in_area(self, station):
+        return station in self.station_mapping
 
     def _get_timefree_playlist_url(self, station_id):
         return "https://example.invalid/playlist"

@@ -225,7 +225,10 @@ class MissedRecoveryMixin:
             ),
         )
         if not success:
-            self.root.after(0, self._on_missed_recovery_finished, target, key, False, "タイムフリーの取得を開始できませんでした")
+            reason = "タイムフリーの取得を開始できませんでした"
+            if not self.manager.is_station_in_area(station):
+                reason += f"（現在のエリア（{self.manager.area_name}）では聴けない局です）"
+            self.root.after(0, self._on_missed_recovery_finished, target, key, False, reason)
 
     def _recover_missed_reservation_via_radiru(self, target, key, ft, filename_pattern):
         """NHKの取り逃した予約を、らじる★らじるの聴き逃し配信から取得する

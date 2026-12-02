@@ -37,10 +37,10 @@ class ScheduleTabMixin:
         )
         station_combo.pack(side=tk.LEFT, padx=5)
         station_combo.bind("<<ComboboxSelected>>", self.on_schedule_station_changed)
+        self.schedule_station_combo = station_combo
 
-        area_id, area_name = self.manager.get_area_info()
-        area_text = f"エリア: {area_name}（{area_id}）" if area_id else "エリア: 判定失敗（関東の局一覧を表示中）"
-        ttk.Label(control_frame, text=area_text, foreground="gray30").pack(side=tk.LEFT, padx=(15, 0))
+        self.area_label = ttk.Label(control_frame, text=self._area_label_text(), foreground="gray30")
+        self.area_label.pack(side=tk.LEFT, padx=(15, 0))
 
         ttk.Button(
             control_frame,

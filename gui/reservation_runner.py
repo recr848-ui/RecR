@@ -138,9 +138,21 @@ class ReservationRunnerMixin:
         for reservation, start_dt, end_dt, occurrence_iso in due:
             station = reservation.get('station')
 
-            if station not in self.manager.get_stations():
+            if not self.manager.is_station_in_area(station):
+                # オフラインで起動して関東の局一覧のままになっている、または接続元のエリアが
+                # 変わったのにまだ判定し直していない場合があるので、諦める前に確かめる
+                try:
+                    self.manager.refresh_area()
+                except Exception:
+                    logger.exception("エリアの判定に失敗しました")
+            if not self.manager.is_station_in_area(station):
                 self.manager.mark_reservation_run(reservation['id'], occurrence_iso, result='failed')
                 started_any = True
+                logger.warning(
+                    f"予約録音を開始できません（現在のエリアの局一覧にない局）: "
+                    f"{station} {occurrence_iso} {reservation.get('start')} {reservation.get('title')}"
+                )
+                self._notify_reservation_warning(self._area_unavailable_message(station))
                 continue
 
             if self.manager.recording_reservation_id(station) == reservation['id']:
@@ -170,6 +182,11 @@ class ReservationRunnerMixin:
             # 再開を試み続ける
             self.manager.mark_reservation_run(reservation['id'], occurrence_iso, result='failed')
             key = (reservation['id'], occurrence_iso)
+            if not self.manager.is_station_in_area(station):
+                # 開始時の認証でエリアが変わったと分かり、この局が聴けなくなった。
+                # エリアが戻らない限り何度試しても同じなので再試行しない
+                self._notify_reservation_warning(self._area_unavailable_message(station))
+                continue
             self._reservation_resume_state[key] = {'attempts': 0, 'had_data': False}
             if self._schedule_reservation_resume(reservation['id'], occurrence_iso, end_dt):
                 message = (
@@ -179,15 +196,26 @@ class ReservationRunnerMixin:
             else:
                 self._reservation_resume_state.pop(key, None)
                 message = f"{station} の予約録音を開始できませんでした。\n通信状況をご確認ください。"
-            if self._tray_icon is not None:
-                self._notify_via_tray("予約録音", message)
-            else:
-                # ここで直接ダイアログを出すと、閉じられるまでこの巡回処理から戻れず、
-                # 次回の巡回が予約されない（＝以降の予約録音が始まらない）ため、後回しにする
-                self.root.after(0, messagebox.showwarning, "予約録音", message)
+            self._notify_reservation_warning(message)
 
         if started_any:
             self._refresh_reservation_list()
+
+    def _notify_reservation_warning(self, message):
+        """予約録音についての警告を、トレイ常駐中なら通知、そうでなければダイアログで知らせる"""
+        if self._tray_icon is not None:
+            self._notify_via_tray("予約録音", message)
+        else:
+            # ここで直接ダイアログを出すと、閉じられるまで予約の巡回処理から戻れず、
+            # 次回の巡回が予約されない（＝以降の予約録音が始まらない）ため、後回しにする
+            self.root.after(0, messagebox.showwarning, "予約録音", message)
+
+    def _area_unavailable_message(self, station):
+        _, area_name = self.manager.get_area_info()
+        return (
+            f"{station} は現在のエリア（{area_name or '不明'}）では聴けないため、予約録音できませんでした。\n"
+            "PCの場所やネットワーク（VPN・テザリング等）が変わると、radikoのエリアも変わります。"
+        )
 
     def _hand_off_recording(self, reservation, record_start_dt):
         """同じ局で録音中の、隣り合う前の予約を止めて reservation に場所を空ける
@@ -292,6 +320,10 @@ class ReservationRunnerMixin:
         if started:
             logger.info(f"予約録音を再開しました: {station}")
             self._refresh_reservation_list()
+        elif not self.manager.is_station_in_area(station):
+            logger.warning(f"現在のエリアでは聴けない局になったため、予約録音の再開をやめます: {station}")
+            self._reservation_resume_state.pop(key, None)
+            self._notify_reservation_warning(self._area_unavailable_message(station))
         elif not self._schedule_reservation_resume(reservation_id, occurrence_iso, end_dt):
             logger.warning(f"予約録音を再開できないまま番組が終了しました: {station}")
             self._reservation_resume_state.pop(key, None)
@@ -316,7 +348,9 @@ class ReservationRunnerMixin:
         any_data = had_data or (interrupted_before and state['had_data'])
 
         will_resume = False
-        if error and end_dt is not None:
+        # 途中でエリアが変わって聴けなくなった局は、エリアが戻らない限り録り直せない
+        out_of_area = bool(error) and not self.manager.is_station_in_area(station)
+        if error and end_dt is not None and not out_of_area:
             state = self._reservation_resume_state.setdefault(key, {'attempts': 0, 'had_data': False})
             if had_data:
                 # 録音できていた＝通信は一度復旧していたので、待ち時間を最初からやり直す
@@ -341,6 +375,9 @@ class ReservationRunnerMixin:
             if interrupted_before:
                 # 再開を試みたが今回も取得できなかった。最初の中断・開始失敗の時点で
                 # 既に知らせているため、試行のたびに通知を繰り返さない
+                return
+            if out_of_area:
+                self._notify_reservation_warning(self._area_unavailable_message(station))
                 return
             detail = f"\n（{error}）" if error else ""
             retry_note = "\n番組が終わるまで再試行を続けます。" if will_resume else ""

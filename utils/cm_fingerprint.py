@@ -835,6 +835,10 @@ class FingerprintCollector:
         try:
             t0 = time.monotonic()
             auth_token = self.manager._ensure_authenticated()
+            if not self.manager.is_station_in_area(chunk['station']):
+                raise RuntimeError(
+                    f"{chunk['station']} は現在のエリア（{self.manager.area_name}）では聴けません"
+                )
             playlist_base_url = self.manager._get_timefree_playlist_url(station_id)
             stats['auth_seconds'] = round(time.monotonic() - t0, 2)
             if not playlist_base_url:

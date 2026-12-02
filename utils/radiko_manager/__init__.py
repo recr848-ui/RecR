@@ -86,6 +86,12 @@ class RadikoManager(
         self.area_id = None
         self.area_name = None
         self.auth_token = None
+        # エリアの判定し直し（_update_area）は録音・再生・CM指紋取得など複数のスレッドから
+        # 呼ばれるため、局一覧の取り直しが重ならないようにする
+        self._area_lock = threading.Lock()
+        # 判定されたエリアが変わって局一覧を取り直したときに呼ぶ関数（引数なし）。
+        # 任意のスレッドから呼ばれるので、GUI側はメインスレッドに回して処理すること
+        self.on_area_changed = None
         self.station_mapping = self._detect_area_stations() or dict(self._DEFAULT_STATION_MAPPING)
 
         self.stream_list_url = "https://radiko.jp/v3/station/stream/pc_html5/{station_id}.xml"
@@ -232,6 +238,67 @@ class RadikoManager(
         """
         return self.area_id, self.area_name
 
+    def _update_area(self, area_id, area_name):
+        """認証で判定されたエリアが前回と違えば、そのエリアの局一覧を取り直す
+
+        接続元IPが変わる（PCを持ち出す、VPNやテザリングに切り替える等）とエリアも
+        変わるが、局一覧は起動時のものしか持っていないと、新しいエリアでは聴けない局で
+        録音しようとして403で失敗し続ける。オフラインで起動して関東の局一覧に
+        フォールバックしていた場合も、ここで本来のエリアの局一覧に置き換わる。
+
+        局一覧を取れなかった場合はエリアも更新しない（次の認証で再度試みる）。
+
+        Returns:
+            bool: エリアが変わって局一覧を取り直したか
+        """
+        with self._area_lock:
+            if area_id == self.area_id:
+                self.area_name = area_name
+                return False
+            try:
+                mapping = self._fetch_area_station_mapping(area_id)
+            except Exception:
+                logger.exception(f"エリア {area_id} の局一覧を取得できませんでした")
+                return False
+            if not mapping:
+                logger.warning(f"エリア {area_id} の局一覧が空でした")
+                return False
+            old_id, old_name = self.area_id, self.area_name
+            self.area_id = area_id
+            self.area_name = area_name
+            self.station_mapping = mapping
+
+        if old_id is None:
+            logger.info(f"エリアを判定しました: {area_name}（{area_id}）。局一覧を更新しました")
+        else:
+            logger.warning(
+                f"接続元のエリアが変わりました: {old_name}（{old_id}）→ {area_name}（{area_id}）。"
+                "局一覧を更新しました"
+            )
+        callback = self.on_area_changed
+        if callback is not None:
+            try:
+                callback()
+            except Exception:
+                logger.exception("Error in on_area_changed callback")
+        return True
+
+    def refresh_area(self):
+        """認証し直して接続元のエリアを判定し、変わっていれば局一覧を取り直す
+
+        通信できない場合は例外を送出する。
+
+        Returns:
+            bool: エリアが変わって局一覧を取り直したか
+        """
+        area_id, area_name, auth_token = self._authenticate()
+        self.auth_token = auth_token
+        return self._update_area(area_id, area_name)
+
+    def is_station_in_area(self, station):
+        """局が現在のエリアの局一覧にあるか（＝今の接続元から聴けるか）"""
+        return station in self.station_mapping
+
     def _ensure_authenticated(self):
         """ライブ再生・録音に必要な認証トークンを取得する
 
@@ -240,10 +307,11 @@ class RadikoManager(
         必ず新しく取得し直す。アプリを起動しっぱなしにしていても、失効した
         古いトークンのまま再生・録音を試みて失敗し続ける（録音の場合は
         0バイトの空ファイルになる）ことがないようにするための対応。
+
+        あわせて接続元のエリアが変わっていないかも確かめ、変わっていれば
+        局一覧を取り直す（_update_area）。呼び出し側は、この後に対象の局が
+        まだ局一覧にあるか（is_station_in_area）を確かめること。
         """
-        area_id, area_name, auth_token = self._authenticate()
-        self.area_id = area_id
-        self.area_name = area_name
-        self.auth_token = auth_token
+        self.refresh_area()
         return self.auth_token
 
