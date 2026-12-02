@@ -1022,7 +1022,7 @@ def test_missed_recovery_uses_radiru_for_nhk_and_counts_failed_attempts(app, mon
         lambda *a, **k: pytest.fail("NHKをタイムフリーで取得しようとした"),
     )
     monkeypatch.setattr(app.radiru_manager, "find_series_for_program",
-                        lambda *a: {"series_site_id": "s", "corner_site_id": "c"})
+                        lambda *a, **k: {"series_site_id": "s", "corner_site_id": "c"})
     monkeypatch.setattr(app.radiru_manager, "fetch_series_episodes", lambda *a: [])
 
     for attempt in range(1, app.MISSED_RECOVERY_MAX_ATTEMPTS + 1):
@@ -1042,7 +1042,7 @@ def test_missed_recovery_downloads_nhk_episode_from_radiru(app, monkeypatch):
     calls = _record_after_calls(app, monkeypatch)
     downloaded = []
     monkeypatch.setattr(app.radiru_manager, "find_series_for_program",
-                        lambda *a: {"series_site_id": "s", "corner_site_id": "c"})
+                        lambda *a, **k: {"series_site_id": "s", "corner_site_id": "c"})
     monkeypatch.setattr(app.radiru_manager, "fetch_series_episodes", lambda *a: ["ep"])
     monkeypatch.setattr(app.radiru_manager, "find_episode_for_date",
                         lambda episodes, start, end: {"stream_url": "https://example.invalid/x.m3u8"})

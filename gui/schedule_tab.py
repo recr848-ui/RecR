@@ -554,9 +554,10 @@ class ScheduleTabMixin:
                 # 番組ごとのエピソード一覧を取得して回ごとに確かめ直す
                 # （_start_radiru_episode_check）
                 if show_radiru_availability and not not_yet_aired:
+                    air_start, air_end = self._program_air_window(program)
                     series_entry = self.radiru_manager.find_series_for_program(
                         radiru_broadcast_code, program.get('title') or '', program.get('corner_name'),
-                        index=radiru_index,
+                        index=radiru_index, air_date=air_start,
                     )
                     available = series_entry is not None
                     outline_color = (
@@ -571,7 +572,6 @@ class ScheduleTabMixin:
                 items = [rect]
 
                 if show_radiru_availability and not not_yet_aired and series_entry is not None:
-                    air_start, air_end = self._program_air_window(program)
                     if air_start is not None:
                         radiru_checks.append((rect, series_entry, air_start, air_end))
 

@@ -14,7 +14,7 @@ import logging
 import re
 import threading
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 import av
@@ -40,6 +40,10 @@ _KANA_ROWS = ("a", "k", "s", "t", "n", "h", "m", "y", "r", "w")
 _ONAIR_DATE_PATTERN = re.compile(r"(\d{1,2})月(\d{1,2})日")
 _AA_START_PATTERN = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\+09:00_")
 _WHITESPACE_PATTERN = re.compile(r"\s+")
+# 曜日ごとに分かれたコーナー名（「ふんわり」の「木曜放送分を聴く」など）
+_WEEKDAY_CORNER_PATTERN = re.compile(r"([月火水木金土日])曜")
+_WEEKDAY_KANJI = "月火水木金土日"
+_BROADCAST_DAY_START_HOUR = 5
 
 
 @lru_cache(maxsize=4096)
@@ -197,7 +201,7 @@ class RadiruManager:
         """
         return self._load_index_file()
 
-    def find_series_for_program(self, radio_broadcast, title, corner_name=None, index=None):
+    def find_series_for_program(self, radio_broadcast, title, corner_name=None, index=None, air_date=None):
         """番組名からインデックス済みのseries_site_id/corner_site_idを探す
 
         radikoの番組表のタイトルは「歌謡スクランブル　選▽市川昭介作品集」の
@@ -212,6 +216,12 @@ class RadiruManager:
 
         index（dict または None）: 事前にload_index()で読み込んだインデックス。
         省略時はこのメソッド内でファイルから読み込む。
+
+        air_date（date/datetime または None）: 番組の放送日。「ふんわり」のように
+        曜日ごとのコーナー（「木曜放送分を聴く」）に分かれている番組では、
+        エピソードはすべて曜日別コーナー側にあり、コーナー名なしの番組本体は
+        エピソード0件になる。コーナー名がタイトルに含まれていない場合は、
+        放送日の曜日に対応するコーナーを選ぶ。
 
         Returns:
             dict または None
@@ -243,6 +253,16 @@ class RadiruManager:
         ]
         if with_corner:
             return max(with_corner, key=lambda pair: pair[0])[1]
+        if air_date is not None:
+            # 曜日別コーナーは放送日（朝5時区切り）単位。「ラジオ深夜便」の
+            # 「月曜日放送分」には火曜0時〜5時台の回も含まれる
+            if isinstance(air_date, datetime):
+                air_date = air_date - timedelta(hours=_BROADCAST_DAY_START_HOUR)
+            weekday = _WEEKDAY_KANJI[air_date.weekday()]
+            for entry in candidates:
+                m = _WEEKDAY_CORNER_PATTERN.match(entry.get("corner_name") or "")
+                if m and m.group(1) == weekday:
+                    return entry
         for entry in candidates:
             if not _normalize_title(entry.get("corner_name")):
                 return entry

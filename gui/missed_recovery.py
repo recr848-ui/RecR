@@ -233,7 +233,7 @@ class MissedRecoveryMixin:
         station, title = target['station'], target['title']
         start_dt, end_dt = target['start_dt'], target['end_dt']
         entry = self.radiru_manager.find_series_for_program(
-            self._nhk_radio_broadcast_code(station), title, None
+            self._nhk_radio_broadcast_code(station), title, None, air_date=start_dt
         )
         if entry is None:
             self.root.after(0, self._on_missed_recovery_finished, target, None, False,

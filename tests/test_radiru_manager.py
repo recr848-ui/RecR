@@ -82,3 +82,45 @@ def test_download_episode_fails_immediately_when_stalled(monkeypatch, tmp_path):
     packets += [_FakePacket(1000) for _ in range(59)]
     with pytest.raises(RuntimeError, match="途絶えた"):
         _download(monkeypatch, tmp_path, 60, packets)
+
+
+def _weekday_corner_index():
+    """「ふんわり」のように曜日別コーナーに分かれた番組のインデックス"""
+    index = {
+        "R1::ふんわり::": {
+            "series_site_id": "DXN681PPZ1", "corner_site_id": "",
+            "radio_broadcast": "R1", "title": "ふんわり", "corner_name": "",
+        },
+    }
+    for corner_id, day in (("02", "月"), ("03", "火"), ("04", "水"), ("05", "木"), ("06", "金")):
+        index[f"R1::ふんわり::{day}曜放送分を聴く"] = {
+            "series_site_id": "DXN681PPZ1", "corner_site_id": corner_id,
+            "radio_broadcast": "R1", "title": "ふんわり", "corner_name": f"{day}曜放送分を聴く",
+        }
+    return index
+
+
+def test_find_series_picks_weekday_corner_from_air_date():
+    from datetime import datetime
+    entry = RadiruManager().find_series_for_program(
+        "R1", "ふんわり　音楽家・文筆家　高田漣さん登場！　９時台",
+        index=_weekday_corner_index(), air_date=datetime(2026, 11, 26, 9, 5),  # 木曜
+    )
+    assert entry["corner_site_id"] == "05"
+
+
+def test_find_series_without_air_date_falls_back_to_series_body():
+    entry = RadiruManager().find_series_for_program(
+        "R1", "ふんわり　音楽家・文筆家　高田漣さん登場！　９時台", index=_weekday_corner_index(),
+    )
+    assert entry["corner_site_id"] == ""
+
+
+def test_find_series_weekday_corner_uses_broadcast_day_for_late_night():
+    """深夜0時〜5時の回は前日の放送日の曜日別コーナーに入っている（ラジオ深夜便）"""
+    from datetime import datetime
+    entry = RadiruManager().find_series_for_program(
+        "R1", "ふんわり", index=_weekday_corner_index(),
+        air_date=datetime(2026, 12, 1, 1, 5),  # 火曜1時台 → 月曜の放送日
+    )
+    assert entry["corner_site_id"] == "02"

@@ -174,7 +174,9 @@ class DownloadsMixin:
 
         self._set_app_busy(True)
         try:
-            entry = self.radiru_manager.find_series_for_program(radio_broadcast, title, corner_name)
+            entry = self.radiru_manager.find_series_for_program(
+                radio_broadcast, title, corner_name, air_date=start_dt
+            )
             if entry is None:
                 messagebox.showinfo(
                     "NHK聴き逃し",
