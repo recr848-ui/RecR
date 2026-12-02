@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 from utils.app_logger import LOG_DIR
+from utils.cm_fingerprint import RUN_PENDING_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -25,25 +26,30 @@ class CmFingerprintMixin:
 
         全局番組表の自動更新と同じく「指定時刻を過ぎていて、その日まだ始めていなければ
         始める」ので、指定時刻にPCが止まっていても、次に起動したときに取り戻せる。
+        取得中にアプリを終了した（または落ちた）場合は、次の起動時に続きから再開する。
         """
         try:
             settings = self.manager.load_settings()
-            if settings.get('cm_fp_enabled'):
+            if settings.get('cm_fp_enabled') and not self.cm_fp_collector.is_running():
                 now = datetime.now()
                 try:
                     target_time = datetime.strptime(settings.get('cm_fp_time', "06:00"), "%H:%M").time()
                 except ValueError:
                     target_time = datetime.strptime("06:00", "%H:%M").time()
                 today_iso = now.strftime("%Y-%m-%d")
-                if (
+                daily_due = (
                     now >= datetime.combine(now.date(), target_time)
                     and settings.get('cm_fp_last_run_date') != today_iso
-                    and not self.cm_fp_collector.is_running()
-                ):
-                    self.manager.save_settings({'cm_fp_last_run_date': today_iso})
+                )
+                if daily_due or settings.get(RUN_PENDING_KEY):
+                    update = {RUN_PENDING_KEY: True}
+                    if daily_due:
+                        update['cm_fp_last_run_date'] = today_iso
+                    self.manager.save_settings(update)
                     self.cm_fp_collector.update_settings(settings)
-                    self.cm_fp_collector.start_run("毎日の自動取得")
-                    logger.info("CMフィンガープリントの自動取得を開始しました")
+                    reason = "毎日の自動取得" if daily_due else "前回中断した取得の再開"
+                    self.cm_fp_collector.start_run(reason)
+                    logger.info(f"CMフィンガープリントの自動取得を開始しました（{reason}）")
         except Exception:
             logger.exception("CMフィンガープリントの自動取得チェックでエラーが発生しました")
         try:

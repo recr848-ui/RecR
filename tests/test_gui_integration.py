@@ -1308,3 +1308,37 @@ def test_start_failure_hint_names_area_only_for_out_of_area_station(app, monkeyp
 
     assert "現在のエリア（福岡県）では聴けません" in app._start_failure_hint("TBS")
     assert app._start_failure_hint("RKBラジオ") == "通信状況をご確認ください。"
+
+
+def test_cm_fp_resumes_interrupted_run_on_same_day(app, monkeypatch):
+    """その日の自動取得が途中で終わっていたら（アプリの再起動など）、続きから再開する"""
+    from datetime import datetime as _dt
+    started = []
+    monkeypatch.setattr(app.cm_fp_collector, "is_running", lambda: False)
+    monkeypatch.setattr(app.cm_fp_collector, "start_run", lambda reason: started.append(reason) or True)
+    monkeypatch.setattr(app, "_queue_due_cm_chapters", lambda: None)
+    today = _dt.now().strftime("%Y-%m-%d")
+    app.manager.save_settings({
+        'cm_fp_enabled': True, 'cm_fp_time': "00:00",
+        'cm_fp_last_run_date': today, 'cm_fp_run_pending': False,
+    })
+    app._check_cm_fp_run_due()
+    assert started == []
+
+    app.manager.save_settings({'cm_fp_run_pending': True})
+    app._check_cm_fp_run_due()
+    assert started == ["前回中断した取得の再開"]
+    assert app.manager.load_settings()['cm_fp_last_run_date'] == today
+
+
+def test_cm_fp_daily_run_marks_pending(app, monkeypatch):
+    started = []
+    monkeypatch.setattr(app.cm_fp_collector, "is_running", lambda: False)
+    monkeypatch.setattr(app.cm_fp_collector, "start_run", lambda reason: started.append(reason) or True)
+    monkeypatch.setattr(app, "_queue_due_cm_chapters", lambda: None)
+    app.manager.save_settings({
+        'cm_fp_enabled': True, 'cm_fp_time': "00:00", 'cm_fp_last_run_date': "2000-01-01",
+    })
+    app._check_cm_fp_run_due()
+    assert started == ["毎日の自動取得"]
+    assert app.manager.load_settings()['cm_fp_run_pending'] is True

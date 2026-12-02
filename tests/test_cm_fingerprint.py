@@ -78,6 +78,10 @@ class FakeManager:
         self.calls = []
         self.base_dt = None
         self.delivered = 0
+        self.settings = {}
+
+    def save_settings(self, values):
+        self.settings.update(values)
 
     def _ensure_authenticated(self):
         return "token"
@@ -460,3 +464,45 @@ def test_run_does_not_retry_failed_chunk_in_same_run(tmp_path, monkeypatch):
     assert not collector.is_running()
     index = collector.load_index()
     assert index and all(e['status'] == 'pending' and e['attempts'] == 1 for e in index.values())
+
+
+def test_run_clears_pending_flag_when_finished(tmp_path):
+    collector, manager = _collector(tmp_path, [], reservations=[{'station': "NHK-FM"}])
+    manager.settings[cmfp.RUN_PENDING_KEY] = True
+    collector.start_run("テスト")
+    collector._thread.join(timeout=10)
+    assert manager.settings[cmfp.RUN_PENDING_KEY] is False
+
+
+def _stop_mid_run(tmp_path, monkeypatch, **stop_kwargs):
+    """取得の途中（1件目の取得中）で止め、終わった後の設定を返す"""
+    started, release = cmfp.threading.Event(), cmfp.threading.Event()
+    collector, manager = _collector(
+        tmp_path, [], reservations=[{'station': "TBS", 'start': "11:00", 'end': "12:00"}]
+    )
+
+    def slow_download(chunk, stop_event, done, total):
+        started.set()
+        release.wait(10)
+        return {'result': 'stopped'}
+
+    monkeypatch.setattr(collector, "_download_with_pause", slow_download)
+    manager.settings[cmfp.RUN_PENDING_KEY] = True
+    collector.update_settings({'cm_fp_window_start': 11, 'cm_fp_window_end': 12})
+    collector.start_run("テスト")
+    assert started.wait(10)
+    collector.stop("テスト", **stop_kwargs)
+    release.set()
+    collector._thread.join(timeout=10)
+    return manager.settings
+
+
+def test_stop_on_app_exit_keeps_pending_flag(tmp_path, monkeypatch):
+    """アプリ終了で止めた取得は、次の起動時に再開できるよう「途中」の印を残す"""
+    settings = _stop_mid_run(tmp_path, monkeypatch, resume_later=True)
+    assert settings[cmfp.RUN_PENDING_KEY] is True
+
+
+def test_stop_button_clears_pending_flag(tmp_path, monkeypatch):
+    settings = _stop_mid_run(tmp_path, monkeypatch)
+    assert settings[cmfp.RUN_PENDING_KEY] is False

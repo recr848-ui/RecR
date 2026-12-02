@@ -103,6 +103,9 @@ OFF_AIR_MIN_ON_AIR_SECONDS = 60
 PAUSE_POLL_SECONDS = 15
 # 失敗したチャンクの直後に、次のチャンクへ進む前に待つ時間（秒）
 FAILURE_BACKOFF_SECONDS = 60
+# 設定ファイルに残す「自動取得が途中で終わっている」印。アプリの再起動で取得が
+# 止まっても、次の起動時に（その日の取得済み扱いにせず）続きから再開するため
+RUN_PENDING_KEY = 'cm_fp_run_pending'
 
 
 def is_nhk_station(station):
@@ -414,6 +417,7 @@ class FingerprintCollector:
         self.settings = dict(DEFAULT_SETTINGS)
         self._thread = None
         self._stop_event = threading.Event()
+        self._resume_later = False
         self._status_lock = threading.Lock()
         # index は取得スレッドと解析スレッドの両方が書き換える
         self._index_lock = threading.Lock()
@@ -435,15 +439,22 @@ class FingerprintCollector:
             self.log.info(f"取得要求（{reason}）: 実行中のため無視しました")
             return False
         self._stop_event = threading.Event()
+        self._resume_later = False
         self._thread = threading.Thread(
             target=self._run, args=(reason, self._stop_event), name="cm-fingerprint", daemon=True
         )
         self._thread.start()
         return True
 
-    def stop(self, reason="停止要求", wait=0):
+    def stop(self, reason="停止要求", wait=0, resume_later=False):
+        """取得を止める
+
+        resume_later: True（アプリ終了時）なら、取得が途中であることを設定に残したままにし、
+        次に起動したときに続きから再開させる。False（停止ボタン等）なら再開しない。
+        """
         if self.is_running():
             self.log.info(f"停止要求: {reason}")
+            self._resume_later = resume_later
             self._stop_event.set()
             if wait:
                 self._thread.join(timeout=wait)
@@ -643,6 +654,15 @@ class FingerprintCollector:
             log.exception("取得処理で予期しないエラーが発生しました")
             stop_event.set()
             self._set_status(state='idle', message=f"エラー: {e}")
+        finally:
+            # 完了・停止ボタン・エラーで終わったら「途中」の印を消す。アプリ終了で止めた場合や、
+            # ここまで来ずにプロセスが終わった場合は残り、次の起動時に続きから再開される
+            # （予期しないエラーで消すのは、起動のたびに同じエラーを繰り返さないため）
+            if not (self._resume_later and stop_event.is_set()):
+                try:
+                    self.manager.save_settings({RUN_PENDING_KEY: False})
+                except Exception:
+                    log.exception("取得状態を保存できませんでした")
 
     def _log_dropped(self, planned, chunks, tried, now):
         """前回の計画にあって今回消えたチャンク（取らずに対象から外れたもの）をログに残す"""
