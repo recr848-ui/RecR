@@ -20,7 +20,7 @@ RecR は radiko.jp のラジオ放送を録音する Windows デスクトップ�
 
 ## 起動
 
-配布された `RecR.exe` を実行するか、ソースから起動する場合は以下のコマンドを使用します。
+[Releases](https://github.com/recr848-ui/RecR/releases/latest) の Assets から `RecR-vX.XX.zip` をダウンロードし、解凍した `RecR.exe` を実行します（初回に「Windows によって PC が保護されました」と出た場合は「詳細情報」→「実行」）。ソースから起動する場合は以下のコマンドを使用します。
 
 ```bash
 python src/main.py
@@ -231,7 +231,14 @@ RecR のバージョン表記は以下の箇所に手入力しています。リ
    ```bash
    gh release create vX.XX --title vX.XX --notes-file <NOTICE.mdの該当節を書き出したファイル>
    ```
-   exe は添付しません。試験版は `--title "v1.20α" --prerelease` を付けます。
+   試験版は `--title "v1.20α" --prerelease` を付けます。
+   続けて、ビルドした exe を zip にしてリリースに添付します（v1.21 から。試験版も同じ）。
+   ```powershell
+   Compress-Archive -Path dist\RecR.exe -DestinationPath RecR-vX.XX.zip -Force
+   Get-FileHash RecR-vX.XX.zip, dist\RecR.exe -Algorithm SHA256
+   gh release upload vX.XX RecR-vX.XX.zip
+   ```
+   リリースノートの末尾に「ダウンロード」の節（解凍して起動する手順・SmartScreen の「詳細情報」→「実行」・zip と exe の SHA256）を加えて `gh release edit vX.XX --notes-file <ファイル>` で更新します。書き方は v1.21 のリリースノートに合わせます。zip はリポジトリに含めないでください。
 8. **wiki の操作マニュアルを同期する**
    - wiki リポジトリの `操作マニュアル.md` を、この `docs/MANUAL.md` から作り直して push する（コミットメッセージは `Sync manual for vX.XX`）。wiki リポジトリは次のコマンドで取得できる（この URL は git 用で、ブラウザで開くと 404 になる。ブラウザで見るときは [wiki のページ](https://github.com/recr848-ui/RecR/wiki)）
      ```bash
