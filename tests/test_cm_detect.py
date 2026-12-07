@@ -76,9 +76,8 @@ def test_fingerprint_pcm_matches_fingerprint_builder():
     builder.feed(array("h", samples).tobytes())
     hashes, loudness = fingerprint_pcm(np.array(samples, dtype=np.int16))
     assert len(hashes) == builder.frame_count
-    assert np.array_equal(loudness, np.frombuffer(bytes(builder.loudness), dtype=np.uint8))
-    # 計算の細かな誤差で、差がごく小さい帯域のビットだけ食い違うことがある
-    assert (hashes == np.array(builder.fingerprints, dtype=np.uint32)).mean() > 0.9
+    assert np.array_equal(loudness, np.frombuffer(builder.loudness, dtype=np.uint8))
+    assert np.array_equal(hashes, np.array(builder.fingerprints, dtype=np.uint32))
 
 
 def test_detects_cm_but_not_opening_and_aligns_to_timefree(tmp_path):

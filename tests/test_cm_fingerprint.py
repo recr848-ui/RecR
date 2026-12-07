@@ -13,6 +13,7 @@ from utils.cm_fingerprint import (
     read_fp_file, reserved_hours, target_stations, write_fp_file,
 )
 from utils.radiko_manager import RadikoManager
+from tests.reference_audio import spectrum_magnitudes
 
 MAPPING = {"TBS": "TBS", "文化放送": "QRR", "NHK-FM": "JOAK-FM", "NHK AM（東京）": "JOAK"}
 
@@ -210,6 +211,56 @@ def test_builder_frame_count_and_determinism():
     assert list(a.fingerprints) == list(b.fingerprints)
     assert a.loudness == b.loudness
     assert any(a.fingerprints)
+
+
+def _reference_fingerprint(samples):
+    """以前の純Python実装（numpy版に切り替える前）と同じ計算"""
+    bins = cmfp._band_bins()
+    fps, loud, prev = [], [], None
+    for pos in range(0, len(samples) - cmfp.FRAME_SIZE + 1, cmfp.HOP_SIZE):
+        frame = samples[pos:pos + cmfp.FRAME_SIZE]
+        mags = spectrum_magnitudes(frame)
+        energies = [sum(m * m for m in mags[lo:hi]) for lo, hi in bins]
+        bits = 0
+        if prev is not None:
+            for m in range(cmfp.BAND_COUNT - 1):
+                if (energies[m] - energies[m + 1]) - (prev[m] - prev[m + 1]) > 0:
+                    bits |= 1 << m
+        prev = energies
+        fps.append(bits)
+        power = sum(s * s for s in frame) / cmfp.FRAME_SIZE
+        dbfs = 10 * math.log10(power / (32768.0 * 32768.0)) if power > 0 else -100.0
+        loud.append(max(0, min(255, int(round(dbfs + 100)))))
+    return fps, bytes(loud)
+
+
+def test_builder_matches_previous_pure_python_version():
+    samples = [
+        int(6000 * math.sin(2 * math.pi * (300 + 50 * (i // 4000)) * i / cmfp.SAMPLE_RATE)
+            + 2000 * math.sin(i * 1.7))
+        for i in range(cmfp.SAMPLE_RATE * 2)
+    ] + [0] * 2000 + _tone(1500, 1)
+    builder = FingerprintBuilder()
+    builder.feed(_pcm(samples))
+    fps, loud = _reference_fingerprint(samples)
+    assert list(builder.fingerprints) == fps
+    assert builder.loudness == loud
+
+
+def test_builder_same_result_across_batches(monkeypatch):
+    """まとめて計算する単位の境目をまたいでも、続けて計算したときと同じになる"""
+    samples = _tone(440, 2) + _tone(900, 2) + [0] * 3000 + _tone(1700, 2)
+    whole = FingerprintBuilder()
+    whole.feed(_pcm(samples))
+    monkeypatch.setattr(cmfp, "_BATCH_FRAMES", 7)
+    split = FingerprintBuilder()
+    for i in range(0, len(samples), 333):
+        split.feed(_pcm(samples[i:i + 333]))
+        if i % 3000 == 0:
+            split.frame_count  # 途中で読んでも結果は変わらない
+    assert split.frame_count == whole.frame_count
+    assert list(split.fingerprints) == list(whole.fingerprints)
+    assert split.loudness == whole.loudness
 
 
 def test_builder_loudness_silence_and_tone():

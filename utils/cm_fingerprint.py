@@ -17,7 +17,7 @@
   エネルギー差が前のフレームより増えたかどうかを1ビットとして、1フレーム32ビットの
   指紋にする（Haitsma & Kalker の方式）。あわせてフレームごとの音量（dBFS）も保存する
   （後で無音・音の切り替わりから境目を調整するのに使う）。
-  numpyを使わない（exeのサイズを増やさない）ため、FFTは radiko_manager の純Python実装を使う。
+  計算は numpy でまとめて行う（以前の純PythonのFFTと同じ結果になる。速さは約50倍）。
 
 ログは解析に回せるよう、アプリ本体のログとは別に出す。
   fingerprint.log         … 文字のログ（DEBUG以上）
@@ -37,9 +37,10 @@ from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import numpy as np
+
 from utils.app_logger import build_queued_handlers
 from utils.json_store import read_json, write_json_atomic
-from utils.radiko_manager.audio import _spectrum_magnitudes
 from utils.reservation_logic import program_air_window
 
 FP_VERSION = 1
@@ -49,6 +50,8 @@ HOP_SIZE = 256
 BAND_COUNT = 33
 BAND_LOW_HZ = 300.0
 BAND_HIGH_HZ = 2000.0
+# 一度にまとめて計算するフレーム数（約2分。float64で約16MBの作業領域を使う）
+_BATCH_FRAMES = 2048
 # この音量（dBFS）未満のフレームを無音とみなす（ログの集計用）
 SILENCE_DBFS = -50.0
 # 番組表に休止がないのに、無音の割合がこれ以上なら警告を残す
@@ -303,47 +306,100 @@ def _band_bins():
 
 
 class FingerprintBuilder:
-    """8kHzモノラルs16のPCMを順に受け取り、フレームごとの指紋と音量を作る"""
+    """8kHzモノラルs16のPCMを順に受け取り、フレームごとの指紋と音量を作る
+
+    受け取ったPCMはためておき、_BATCH_FRAMES フレーム分たまるごとに numpy でまとめて計算する。
+    fingerprints・loudness・frame_count を読むと、その時点でたまっている分も計算する。
+    """
 
     def __init__(self):
         self._bins = _band_bins()
-        self._pending = array("h")
-        self._prev_energies = None
-        self.fingerprints = array("I")
-        self.loudness = bytearray()
+        k = np.arange(FRAME_SIZE)
+        self._window = 0.5 - 0.5 * np.cos(2 * np.pi * k / (FRAME_SIZE - 1))
+        self._weights = np.left_shift(np.uint64(1), np.arange(BAND_COUNT - 1, dtype=np.uint64))
+        self._pending = []
+        self._pending_len = 0
+        # 直前のフレームの「隣り合う帯域のエネルギー差」（次のまとまりの1フレーム目に使う）
+        self._prev_diff = None
+        self._fp_parts = []
+        self._loud_parts = []
         self.samples_in = 0
 
     def feed(self, pcm_bytes):
-        samples = array("h")
-        samples.frombytes(pcm_bytes)
+        self.feed_samples(np.frombuffer(pcm_bytes, dtype="<i2"))
+
+    def feed_samples(self, samples):
+        """s16のnumpy配列を渡す（feed のバイト列版を経由しない分、コピーが減る）"""
         self.samples_in += len(samples)
-        self._pending.extend(samples)
-        pos = 0
-        while len(self._pending) - pos >= FRAME_SIZE:
-            self._process_frame(self._pending[pos:pos + FRAME_SIZE])
-            pos += HOP_SIZE
-        if pos:
-            del self._pending[:pos]
+        self._pending.append(samples)
+        self._pending_len += len(samples)
+        if self._pending_len >= FRAME_SIZE + HOP_SIZE * _BATCH_FRAMES:
+            self._process()
 
-    def _process_frame(self, frame):
-        mags = _spectrum_magnitudes(frame)
-        energies = [sum(m * m for m in mags[lo:hi]) for lo, hi in self._bins]
-        bits = 0
-        prev = self._prev_energies
-        if prev is not None:
-            for m in range(BAND_COUNT - 1):
-                if (energies[m] - energies[m + 1]) - (prev[m] - prev[m + 1]) > 0:
-                    bits |= 1 << m
-        self._prev_energies = energies
-        self.fingerprints.append(bits)
+    def _process(self):
+        """たまっているPCMのうち、フレームにできる分をすべて計算する"""
+        if self._pending_len < FRAME_SIZE:
+            return
+        buf = self._pending[0] if len(self._pending) == 1 else np.concatenate(self._pending)
+        n = 1 + (len(buf) - FRAME_SIZE) // HOP_SIZE
+        frames = np.lib.stride_tricks.sliding_window_view(buf, FRAME_SIZE)[::HOP_SIZE][:n]
+        for s in range(0, n, _BATCH_FRAMES):
+            self._process_frames(frames[s:s + _BATCH_FRAMES])
+        rest = buf[n * HOP_SIZE:].copy()
+        self._pending = [rest]
+        self._pending_len = len(rest)
 
-        power = sum(s * s for s in frame) / FRAME_SIZE
-        dbfs = 10 * math.log10(power / (32768.0 * 32768.0)) if power > 0 else -100.0
-        self.loudness.append(max(0, min(255, int(round(dbfs + 100)))))
+    def _process_frames(self, frames):
+        f = frames.astype(np.float64)
+        power2 = np.abs(np.fft.rfft(f * self._window, axis=1)) ** 2
+        energies = np.empty((len(f), BAND_COUNT))
+        for b, (lo, hi) in enumerate(self._bins):
+            energies[:, b] = power2[:, lo:hi].sum(axis=1)
+        diff = energies[:, :-1] - energies[:, 1:]
+        hashes = np.zeros(len(f), dtype=np.uint32)
+        if self._prev_diff is None:
+            # 最初のフレームは前のフレームがないので0
+            hashes[1:] = self._pack((diff[1:] - diff[:-1]) > 0)
+        else:
+            hashes[:] = self._pack((diff - np.vstack([self._prev_diff, diff[:-1]])) > 0)
+        self._prev_diff = diff[-1]
+        self._fp_parts.append(hashes)
+
+        power = (f * f).mean(axis=1)
+        with np.errstate(divide="ignore"):
+            dbfs = np.where(power > 0, 10 * np.log10(power / (32768.0 * 32768.0)), -100.0)
+        self._loud_parts.append(np.clip(np.round(dbfs + 100), 0, 255).astype(np.uint8))
+
+    def _pack(self, bits):
+        return (bits.astype(np.uint64) @ self._weights).astype(np.uint32)
+
+    def hashes(self):
+        """指紋（numpy uint32）"""
+        self._process()
+        if len(self._fp_parts) > 1:
+            self._fp_parts = [np.concatenate(self._fp_parts)]
+        return self._fp_parts[0] if self._fp_parts else np.zeros(0, dtype=np.uint32)
+
+    def loudness_array(self):
+        """音量（numpy uint8、dBFS+100）"""
+        self._process()
+        if len(self._loud_parts) > 1:
+            self._loud_parts = [np.concatenate(self._loud_parts)]
+        return self._loud_parts[0] if self._loud_parts else np.zeros(0, dtype=np.uint8)
+
+    @property
+    def fingerprints(self):
+        fps = array("I")
+        fps.frombytes(self.hashes().astype("=u4").tobytes())
+        return fps
+
+    @property
+    def loudness(self):
+        return self.loudness_array().tobytes()
 
     @property
     def frame_count(self):
-        return len(self.fingerprints)
+        return len(self.hashes())
 
 
 def write_fp_file(path, fingerprints, loudness):

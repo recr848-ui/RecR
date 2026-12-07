@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from utils.cm_fingerprint import (
-    BAND_COUNT, FRAME_SIZE, HOP_SIZE, SAMPLE_RATE, SILENCE_DBFS, _band_bins, _setup_fp_logger,
+    HOP_SIZE, SAMPLE_RATE, SILENCE_DBFS, FingerprintBuilder, _setup_fp_logger,
     is_nhk_station,
 )
 from utils.json_store import read_json, write_json_atomic
@@ -90,37 +90,14 @@ _FILENAME_TIME = re.compile(r"(\d{8})_(\d{4})")
 # --- 指紋 ---
 
 def fingerprint_pcm(pcm):
-    """8kHzモノラルs16のPCM（numpy配列）から、utils.cm_fingerprint.FingerprintBuilder と
-    同じ方式の指紋と音量を作る（numpy で一度に計算する）
+    """8kHzモノラルs16のPCM（numpy配列）から、指紋取得と同じ方式の指紋と音量を作る
 
     Returns:
         (ndarray uint32, ndarray uint8): フレームごとの指紋と音量（dBFS+100）
     """
-    if len(pcm) < FRAME_SIZE:
-        return np.zeros(0, dtype=np.uint32), np.zeros(0, dtype=np.uint8)
-    k = np.arange(FRAME_SIZE)
-    window = 0.5 - 0.5 * np.cos(2 * np.pi * k / (FRAME_SIZE - 1))
-    bins = _band_bins()
-    n = 1 + (len(pcm) - FRAME_SIZE) // HOP_SIZE
-    frames = np.lib.stride_tricks.sliding_window_view(pcm.astype(np.float64), FRAME_SIZE)[::HOP_SIZE][:n]
-    energies = np.empty((n, BAND_COUNT))
-    loudness = np.zeros(n, dtype=np.uint8)
-    step = 20000  # 一度に計算するフレーム数（メモリを抑える）
-    for s in range(0, n, step):
-        f = frames[s:s + step]
-        power2 = np.abs(np.fft.rfft(f * window, axis=1)) ** 2
-        for b, (lo, hi) in enumerate(bins):
-            energies[s:s + step, b] = power2[:, lo:hi].sum(axis=1)
-        power = (f ** 2).mean(axis=1)
-        with np.errstate(divide="ignore"):
-            dbfs = np.where(power > 0, 10 * np.log10(power / 32768.0 ** 2), -100.0)
-        loudness[s:s + step] = np.clip(np.round(dbfs + 100), 0, 255).astype(np.uint8)
-    diff = energies[:, :-1] - energies[:, 1:]
-    bits = (diff[1:] - diff[:-1]) > 0  # 1フレーム目は前のフレームがないので0
-    weights = 1 << np.arange(BAND_COUNT - 1, dtype=np.uint64)
-    hashes = np.zeros(n, dtype=np.uint32)
-    hashes[1:] = (bits.astype(np.uint64) * weights).sum(axis=1).astype(np.uint32)
-    return hashes, loudness
+    builder = FingerprintBuilder()
+    builder.feed_samples(np.asarray(pcm, dtype="<i2"))
+    return builder.hashes(), builder.loudness_array()
 
 
 def decode_pcm(path):
