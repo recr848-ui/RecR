@@ -5,15 +5,36 @@ import logging
 import math
 import threading
 import time
-from array import array
 import uuid
+from functools import lru_cache
+
+import numpy as np
 
 from utils.radiko_manager.audio import _LiveAudioBuffer
 from utils.radiko_manager.audio import _PCM_BYTES_PER_FRAME
 from utils.radiko_manager.audio import _frame_to_pcm
-from utils.radiko_manager.audio import _spectrum_magnitudes
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=8)
+def _hann_window(n):
+    k = np.arange(n)
+    return 0.5 - 0.5 * np.cos(2 * np.pi * k / (n - 1))
+
+
+@lru_cache(maxsize=8)
+def _eq_band_bins(n, sample_rate, num_bands):
+    """グラフィックイコライザーの各バンドが受け持つFFTビンの範囲 [lo, hi) の一覧"""
+    bin_width = sample_rate / n
+    max_freq = min(16000, sample_rate / 2 - 1)
+    log_lo = math.log10(60)
+    log_step = (math.log10(max_freq) - log_lo) / num_bands
+    edges = [10 ** (log_lo + log_step * i) for i in range(num_bands + 1)]
+    return tuple(
+        (math.ceil(edges[i] / bin_width), math.ceil(edges[i + 1] / bin_width))
+        for i in range(num_bands)
+    )
 
 
 class PlaybackMixin:
@@ -169,7 +190,7 @@ class PlaybackMixin:
                 self._lr_levels = [0.0, 0.0]
 
     # グラフィックイコライザーの描画間隔(50ms)より細かく計算しても表示されないため、
-    # レベル計算はこの間隔に間引く（純PythonのFFTでCPUを食いすぎないようにする）
+    # レベル計算はこの間隔に間引く
     LEVELS_UPDATE_INTERVAL = 0.04
 
     def _update_levels(self, pcm, sample_rate):
@@ -180,40 +201,29 @@ class PlaybackMixin:
         if now - self._levels_updated_at < self.LEVELS_UPDATE_INTERVAL:
             return
 
-        samples = array("h")
-        samples.frombytes(pcm[:len(pcm) - len(pcm) % _PCM_BYTES_PER_FRAME])
-        left = samples[0::2]
-        right = samples[1::2]
-        frames = len(left)
+        samples = np.frombuffer(
+            pcm, dtype="<i2", count=(len(pcm) // _PCM_BYTES_PER_FRAME) * 2
+        ).reshape(-1, 2)
+        frames = len(samples)
         if frames < 2:
             return
         self._levels_updated_at = now
 
-        lr_levels = []
-        for channel in (left, right):
-            peak = max(max(channel), -min(channel)) / 32768.0
-            db = 20 * math.log10(peak + 1e-6)
-            # ピークメーターらしく0dBFS（フルスケール）を基準に、
-            # -24dB〜0dBFSを0.0〜1.0へ正規化する
-            lr_levels.append(min(max((db + 24) / 24, 0.0), 1.0))
+        # int16のままだと -32768 の絶対値があふれるため、int32にしてからピークを取る
+        peaks = np.abs(samples.astype(np.int32)).max(axis=0) / 32768.0
+        lr_db = 20 * np.log10(peaks + 1e-6)
+        # ピークメーターらしく0dBFS（フルスケール）を基準に、
+        # -24dB〜0dBFSを0.0〜1.0へ正規化する
+        lr_levels = np.clip((lr_db + 24) / 24, 0.0, 1.0).tolist()
 
         # FFTは2のべき乗長で行うため、収まる最大の長さに切り詰める
         n = 1 << (frames.bit_length() - 1)
-        mono = [(left[i] + right[i]) / 65536.0 for i in range(n)]
-        spectrum = _spectrum_magnitudes(mono)
-        bin_width = sample_rate / n
-
-        max_freq = min(16000, sample_rate / 2 - 1)
-        log_lo = math.log10(60)
-        log_step = (math.log10(max_freq) - log_lo) / self.EQ_NUM_BANDS
-        band_edges = [10 ** (log_lo + log_step * i) for i in range(self.EQ_NUM_BANDS + 1)]
+        mono = samples[:n].sum(axis=1, dtype=np.float64) / 65536.0
+        spectrum = np.abs(np.fft.rfft(mono * _hann_window(n)))
 
         levels = []
-        for i in range(self.EQ_NUM_BANDS):
-            lo = math.ceil(band_edges[i] / bin_width)
-            hi = math.ceil(band_edges[i + 1] / bin_width)
-            band = spectrum[lo:hi]
-            magnitude = sum(band) / len(band) if band else 0.0
+        for lo, hi in _eq_band_bins(n, sample_rate, self.EQ_NUM_BANDS):
+            magnitude = spectrum[lo:hi].mean() if hi > lo else 0.0
             db = 20 * math.log10(magnitude + 1e-6)
             # 実測でおおよそ -20dB〜+35dBに収まるため、それを 0.0〜1.0 に正規化
             # （絶対的な音量ではなく見た目のためのスケーリング）

@@ -1,6 +1,5 @@
-"""再生・録音で共用する音声処理（PCM変換・スペクトル計算・ライブ再生用バッファ）"""
+"""再生・録音で共用する音声処理（PCM変換・ライブ再生用バッファ）"""
 
-import math
 import queue
 import threading
 
@@ -16,47 +15,6 @@ def _frame_to_pcm(frame):
     実サンプル数ぶんだけ切り出す。
     """
     return bytes(frame.planes[0])[:frame.samples * _PCM_BYTES_PER_FRAME]
-
-
-_fft_cache = {}
-
-
-def _fft_tables(n):
-    """長さn(2のべき乗)のFFT用にビット反転順とひねり係数をキャッシュして返す"""
-    tables = _fft_cache.get(n)
-    if tables is None:
-        bits = n.bit_length() - 1
-        rev = [int(format(i, f"0{bits}b")[::-1], 2) for i in range(n)]
-        twiddles = [complex(math.cos(-2 * math.pi * k / n), math.sin(-2 * math.pi * k / n))
-                    for k in range(n // 2)]
-        window = [0.5 - 0.5 * math.cos(2 * math.pi * k / (n - 1)) for k in range(n)]
-        tables = (rev, twiddles, window)
-        _fft_cache[n] = tables
-    return tables
-
-
-def _spectrum_magnitudes(samples):
-    """実数列(長さは2のべき乗)にハン窓をかけた振幅スペクトル(n//2+1点)を返す。
-
-    numpyに依存しないよう、反復型の基数2 FFTで計算する。
-    """
-    n = len(samples)
-    rev, twiddles, window = _fft_tables(n)
-    data = [complex(samples[r] * window[r]) for r in rev]
-    size = 2
-    while size <= n:
-        half = size // 2
-        step = n // size
-        for start in range(0, n, size):
-            for k in range(half):
-                i = start + k
-                j = i + half
-                t = twiddles[k * step] * data[j]
-                u = data[i]
-                data[i] = u + t
-                data[j] = u - t
-        size *= 2
-    return [abs(c) for c in data[:n // 2 + 1]]
 
 
 class _LiveAudioBuffer:
