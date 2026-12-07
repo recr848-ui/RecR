@@ -1,0 +1,81 @@
+# RecRが使う音声機能だけのFFmpegをビルドし、それに合わせてPyAVを作り直して、
+# RecRのテストを流す。できたwheel（av.libs込み）はアーティファクトとして残る。
+name: minimal-ffmpeg
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [minimal-ffmpeg]
+    paths:
+      - .github/workflows/minimal-ffmpeg.yml
+      - tools/minimal-ffmpeg/**
+
+env:
+  PYAV_VERSION: v18.1.0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            make
+            diffutils
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-lame
+
+      - name: Build minimal FFmpeg
+        shell: msys2 {0}
+        run: |
+          bash tools/minimal-ffmpeg/build-ffmpeg.sh "$GITHUB_WORKSPACE/vendor"
+          # MinGWのランタイムDLL（必要なら delvewheel が同梱する）の場所
+          echo "MINGW_BIN=$(cygpath -w /mingw64/bin)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: PyAV-Org/PyAV
+          ref: ${{ env.PYAV_VERSION }}
+          path: pyav
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Build PyAV against minimal FFmpeg
+        shell: bash
+        env:
+          INCLUDE: ${{ github.workspace }}\vendor\include
+          LIB: ${{ github.workspace }}\vendor\lib
+        run: |
+          python -m pip install --upgrade pip delvewheel
+          python -m pip wheel ./pyav --no-deps -w wheel-raw
+          delvewheel show --add-path "$GITHUB_WORKSPACE\\vendor\\bin;$MINGW_BIN" wheel-raw/*.whl
+          delvewheel repair --add-path "$GITHUB_WORKSPACE\\vendor\\bin;$MINGW_BIN" -w wheelhouse wheel-raw/*.whl
+          ls -l wheelhouse
+
+      - name: Install wheel and RecR requirements
+        shell: bash
+        run: |
+          python -m pip install wheelhouse/*.whl
+          python -m pip install -r requirements-dev.txt
+
+      - name: Check FFmpeg components
+        run: python tools/minimal-ffmpeg/check_av.py
+
+      - name: Run RecR tests
+        run: python -m pytest tests -q
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: av-minimal-ffmpeg
+          path: |
+            wheelhouse/
+            vendor/bin/*.dll
