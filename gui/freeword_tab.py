@@ -3,6 +3,10 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from utils.radiko_manager import (
+    WEEKDAY_LABELS, describe_freeword_conditions, freeword_exclusion_reason, parse_hhmm,
+)
+
 
 class FreewordTabMixin:
     def setup_freeword_tab(self, parent):
@@ -46,6 +50,7 @@ class FreewordTabMixin:
         tree = self._create_list_treeview(list_frame, [
             ("enabled", "有効", 50),
             ("keyword", "キーワード", 200),
+            ("conditions", "条件", 220),
             ("stations", "対象局", 500),
         ], self._edit_selected_freeword)
 
@@ -66,6 +71,7 @@ class FreewordTabMixin:
                 values=(
                     "○" if fw.get('enabled', True) else "×",
                     fw.get('keyword', ''),
+                    describe_freeword_conditions(fw),
                     "、".join(fw.get('stations', [])),
                 )
             )
@@ -193,6 +199,97 @@ class FreewordTabMixin:
                 checkbox_grid, text=station, variable=var
             ).grid(row=i // columns, column=i % columns, sticky=tk.W, padx=5, pady=2)
 
+        conditions_frame = ttk.LabelFrame(frame, text="条件", padding=5)
+        conditions_frame.grid(row=row, column=0, columnspan=2, sticky=tk.EW, pady=4)
+        row += 1
+
+        # 新しく登録するキーワードは再放送を除くのが既定。登録済みのキーワードは、
+        # この項目が無い（＝以前の版で登録した）なら除かない（動作を変えない）
+        exclude_rerun_var = tk.BooleanVar(value=data.get('exclude_rerun', False) if existing else True)
+        ttk.Checkbutton(
+            conditions_frame, text="再放送は録音しない", variable=exclude_rerun_var
+        ).grid(row=0, column=0, columnspan=2, sticky=tk.W)
+        ttk.Label(
+            conditions_frame,
+            text="番組名に（再）［再放送］(REPEAT)などが付く番組と、NHKの「選」「アンコール」"
+                 "「アーカイブ」を除きます。\n番組名に印の無い再放送は、曜日・時間帯で除いてください。",
+            foreground="gray30", wraplength=560
+        ).grid(row=1, column=0, columnspan=2, sticky=tk.W, padx=(22, 0), pady=(0, 6))
+
+        saved_weekdays = data.get('weekdays')
+        weekday_on_var = tk.BooleanVar(value=saved_weekdays is not None)
+        weekday_vars = [
+            tk.BooleanVar(value=(d in saved_weekdays) if saved_weekdays is not None else d < 5)
+            for d in range(7)
+        ]
+        weekday_row = ttk.Frame(conditions_frame)
+        weekday_row.grid(row=2, column=1, sticky=tk.W)
+        weekday_checks = [
+            ttk.Checkbutton(weekday_row, text=WEEKDAY_LABELS[d], variable=weekday_vars[d])
+            for d in range(7)
+        ]
+        for check in weekday_checks:
+            check.pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Checkbutton(
+            conditions_frame, text="曜日を指定", variable=weekday_on_var,
+            command=lambda: update_condition_states()
+        ).grid(row=2, column=0, sticky=tk.W, pady=2)
+
+        time_on_var = tk.BooleanVar(value=bool(data.get('time_from') and data.get('time_to')))
+        time_from_var = tk.StringVar(value=data.get('time_from') or "05:00")
+        time_to_var = tk.StringVar(value=data.get('time_to') or "24:00")
+        time_row = ttk.Frame(conditions_frame)
+        time_row.grid(row=3, column=1, sticky=tk.W)
+        time_from_entry = ttk.Entry(time_row, textvariable=time_from_var, width=6)
+        time_from_entry.pack(side=tk.LEFT)
+        ttk.Label(time_row, text="〜").pack(side=tk.LEFT, padx=3)
+        time_to_entry = ttk.Entry(time_row, textvariable=time_to_var, width=6)
+        time_to_entry.pack(side=tk.LEFT)
+        ttk.Label(
+            time_row, text="に始まる番組（22:00〜03:00 のように日付をまたいでも可）",
+            foreground="gray30"
+        ).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Checkbutton(
+            conditions_frame, text="時間帯を指定", variable=time_on_var,
+            command=lambda: update_condition_states()
+        ).grid(row=3, column=0, sticky=tk.W, pady=2)
+        ttk.Label(
+            conditions_frame,
+            text="曜日は radiko の番組表と同じく朝5時で切り替えます（深夜1時の番組は前の日の曜日）。",
+            foreground="gray30", wraplength=560
+        ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(2, 0))
+        conditions_frame.columnconfigure(0, minsize=110)
+
+        def update_condition_states():
+            weekday_state = "normal" if weekday_on_var.get() else "disabled"
+            for check in weekday_checks:
+                check.configure(state=weekday_state)
+            time_state = "normal" if time_on_var.get() else "disabled"
+            time_from_entry.configure(state=time_state)
+            time_to_entry.configure(state=time_state)
+
+        update_condition_states()
+
+        def read_conditions():
+            """ダイアログの条件を保存用の値にする。入力に誤りがあれば (None, エラー文)"""
+            conditions = {'exclude_rerun': exclude_rerun_var.get(),
+                          'weekdays': None, 'time_from': '', 'time_to': ''}
+            if weekday_on_var.get():
+                days = [d for d in range(7) if weekday_vars[d].get()]
+                if not days:
+                    return None, "曜日を1つ以上選択してください"
+                conditions['weekdays'] = days
+            if time_on_var.get():
+                minutes = [parse_hhmm(time_from_var.get()), parse_hhmm(time_to_var.get())]
+                if None in minutes:
+                    return None, "時間帯は 05:00 のように「時:分」で入力してください（00:00〜24:00）"
+                if minutes[0] % (24 * 60) == minutes[1] % (24 * 60):
+                    return None, "時間帯の始まりと終わりが同じです"
+                conditions['time_from'], conditions['time_to'] = (
+                    f"{m // 60:02d}:{m % 60:02d}" for m in minutes
+                )
+            return conditions, None
+
         preview_frame = ttk.LabelFrame(frame, text="対象番組の確認（保存前プレビュー）", padding=5)
         preview_frame.grid(row=row, column=0, columnspan=2, sticky=tk.NSEW, pady=4)
         frame.rowconfigure(row, weight=1)
@@ -208,7 +305,7 @@ class FreewordTabMixin:
             side=tk.LEFT, padx=(10, 0)
         )
 
-        preview_columns = ("station", "date", "time", "title", "pfm")
+        preview_columns = ("station", "date", "time", "title", "pfm", "note")
         preview_tree = ttk.Treeview(
             preview_frame, columns=preview_columns, show="headings", height=6
         )
@@ -217,11 +314,14 @@ class FreewordTabMixin:
         preview_tree.heading("time", text="時刻")
         preview_tree.heading("title", text="番組名")
         preview_tree.heading("pfm", text="出演者")
+        preview_tree.heading("note", text="除外")
         preview_tree.column("station", width=80, anchor=tk.W)
         preview_tree.column("date", width=80, anchor=tk.W)
         preview_tree.column("time", width=100, anchor=tk.W)
         preview_tree.column("title", width=260, anchor=tk.W)
         preview_tree.column("pfm", width=160, anchor=tk.W)
+        preview_tree.column("note", width=70, anchor=tk.W)
+        preview_tree.tag_configure("excluded", foreground="gray55")
         preview_scroll = ttk.Scrollbar(
             preview_frame, orient=tk.VERTICAL, command=preview_tree.yview
         )
@@ -237,8 +337,19 @@ class FreewordTabMixin:
                 preview_status_var.set("キーワードと対象局を指定して「対象番組を確認」を押してください")
                 return
 
+            conditions, error = read_conditions()
+            if error:
+                preview_status_var.set(error)
+                return
+
             matches = self.manager.search_cached_programs_by_keyword(keyword, stations)
-            for station, program in matches:
+            # 条件で除く番組も、理由を付けて灰色で下にまとめて出す（判定を確かめられるように）
+            rows = [
+                (station, program, freeword_exclusion_reason(conditions, station, program))
+                for station, program in matches
+            ]
+            rows.sort(key=lambda r: r[2] is not None)
+            for station, program, reason in rows:
                 preview_tree.insert(
                     "", tk.END,
                     values=(
@@ -246,11 +357,15 @@ class FreewordTabMixin:
                         program.get('date', ''),
                         f"{program.get('start', '')}-{program.get('end', '')}",
                         program.get('title', ''),
-                        program.get('pfm', '')
-                    )
+                        program.get('pfm', ''),
+                        reason or '',
+                    ),
+                    tags=("excluded",) if reason else ()
                 )
+            excluded = sum(1 for r in rows if r[2])
+            note = f"、条件で除外{excluded}件は灰色" if excluded else ""
             preview_status_var.set(
-                f"{len(matches)}件ヒット（今後放送予定のもののみ。番組表未取得の局は対象外）"
+                f"{len(rows) - excluded}件ヒット{note}（今後放送予定のもののみ。番組表未取得の局は対象外）"
             )
 
         def on_save():
@@ -263,7 +378,12 @@ class FreewordTabMixin:
                 messagebox.showerror("エラー", "対象局を1つ以上選択してください", parent=dialog)
                 return
 
-            new_data = {'keyword': keyword, 'stations': stations}
+            conditions, error = read_conditions()
+            if error:
+                messagebox.showerror("エラー", error, parent=dialog)
+                return
+
+            new_data = {'keyword': keyword, 'stations': stations, **conditions}
             if existing:
                 self.manager.update_freeword(existing['id'], new_data)
                 freeword = self.manager.get_freeword(existing['id'])

@@ -1141,3 +1141,134 @@ def test_finished_worker_does_not_remove_next_recording_of_same_station(manager,
         iter([]), threading.Event(), tmp_path / "x.aac", "aac", 192, None, "TBS"
     )
     assert manager._recordings["TBS"]['thread'] is other
+
+
+# --- フリーワードの条件（再放送・曜日・時間帯） -----------------------------
+
+@pytest.mark.parametrize("title, station", [
+    # 民放：括弧で囲んだ印（各地域の番組表で実際に見つかった書き方）
+    ("（再）町田徹のふかぼり！", "ラジオNIKKEI第1"),
+    ("MELONii Talkback（再）", "ラジオ日本"),
+    ("［再］青春ラジメニア (1)", "ラジオ関西"),
+    ("われら学生[再]", "ぎふチャン"),
+    ("ラジオ健康相談(再放送)", "wbs和歌山放送"),
+    ("（再放送）青春☆工業High Schoolクリップ", "CBCラジオ"),
+    ("THE MUSIC OF NOTE (REPEAT)　～パフィー生活 30周年ラジオ～", "FM COCOLO"),
+    ("THE GREAT TRACKSTAR（アーカイブ）", "Kiss FM KOBE"),
+    ("番組【再】", "TBSラジオ"),
+    # NHK：「選」「アンコール」「アーカイブ（ス）」
+    ("青春アドベンチャー　選「武揚伝」（１５）", "NHK FM（東京）"),
+    ("青春アドベンチャー選「あたふたオペラ　からふる物語」（１）", "NHK FM（東京）"),
+    ("マイ・フェイバリット・アルバム選「小鳥と蜂とモンキーズ」", "NHK FM（東京）"),
+    ("ＦＭシアター　選　「時をわたる聲」", "NHK FM（東京）"),
+    ("歌謡スクランブル　選　▽太田裕美作品集", "NHK FM（東京）"),
+    ("大竹しのぶの“スピーカーズコーナー”選　ミュージックタイムマシーン傑作選２", "NHK AM（東京）"),
+    ("ラジオ深夜便▽人生のみちしるべアンコール", "NHK AM（大阪）"),
+    ("ラジオ深夜便▽深夜便アーカイブス", "NHK AM（大阪）"),
+    ("滝藤賢一　正解のない世界のこだわりさん　アーカイブ　ゲスト）小野伸二", "NHK AM（大阪）"),
+])
+def test_is_rerun_title_detects_rerun_marks(title, station):
+    from utils.radiko_manager import is_rerun_title
+    assert is_rerun_title(title, station)
+
+
+@pytest.mark.parametrize("title, station", [
+    ("TOKAI RADIOのポン☆コツ再生工場", "TOKAI RADIO"),
+    ("恋の再燃", "TBSラジオ"),
+    ("レコードアーカイブス", "ぎふチャン"),
+    ("武田訓佳 SDD MESSAGE ARCHIVES", "FM大阪"),
+    ("私はこう思う 選集", "ラジオ日本"),
+    ("おもろい家族 総集編 Part1", "FM FUKUOKA"),
+    ("J-WAVE SELECTION", "J-WAVE"),
+    # 民放では括弧なしの「選」「アンコール」は見ない
+    ("アンコール特集", "TBSラジオ"),
+    # NHKでも「選」が言葉の一部なら再放送ではない
+    ("文芸選評　俳句　兼題「兎」", "NHK AM（東京）"),
+    ("ニュースで学ぶ「現代英語」　ブラジル大統領選　現職ルラ氏が勝利", "NHK FM（東京）"),
+    ("ラジオ深夜便▽話芸１００選", "NHK AM（東京）"),
+    ("ふんわり　なっちゃんが選ぶ名曲特集！　１０時台", "NHK AM（東京）"),
+    ("マイ・フェイバリット・アルバム", "NHK FM（東京）"),
+])
+def test_is_rerun_title_ignores_non_rerun_titles(title, station):
+    from utils.radiko_manager import is_rerun_title
+    assert not is_rerun_title(title, station)
+
+
+def _cond_program(date_iso="2026-12-07", start="22:00", title="番組"):
+    return {"date_iso": date_iso, "start": start, "end": "23:00", "title": title}
+
+
+@pytest.mark.parametrize("time_from, time_to, start, excluded", [
+    ("05:00", "24:00", "05:00", False),
+    ("05:00", "24:00", "23:59", False),
+    ("05:00", "24:00", "01:00", True),
+    ("22:00", "03:00", "22:00", False),
+    ("22:00", "03:00", "02:59", False),
+    ("22:00", "03:00", "03:00", True),
+    ("22:00", "03:00", "12:00", True),
+])
+def test_freeword_time_range_includes_start_and_wraps_midnight(time_from, time_to, start, excluded):
+    from utils.radiko_manager import freeword_exclusion_reason
+    fw = {"time_from": time_from, "time_to": time_to}
+    reason = freeword_exclusion_reason(fw, "TBSラジオ", _cond_program(start=start))
+    assert reason == ("時間帯" if excluded else None)
+
+
+def test_freeword_weekday_uses_radiko_broadcast_day():
+    """深夜1時の番組は前の日の放送日（date_iso）の曜日で判定する"""
+    from utils.radiko_manager import freeword_exclusion_reason
+    fw = {"weekdays": [0]}  # 月曜だけ
+    monday_late_night = _cond_program(date_iso="2026-12-07", start="01:00")  # 実際は火曜1時
+    tuesday = _cond_program(date_iso="2026-12-08", start="22:00")
+    assert freeword_exclusion_reason(fw, "TBSラジオ", monday_late_night) is None
+    assert freeword_exclusion_reason(fw, "TBSラジオ", tuesday) == "曜日"
+
+
+def test_freeword_without_conditions_excludes_nothing():
+    """以前の版で登録したキーワード（条件の項目が無い）は今までどおり何も除かない"""
+    from utils.radiko_manager import describe_freeword_conditions, freeword_exclusion_reason
+    fw = {"keyword": "x", "stations": ["NHK FM（東京）"]}
+    assert freeword_exclusion_reason(fw, "NHK FM（東京）", _cond_program(title="ＦＭシアター　選")) is None
+    assert describe_freeword_conditions(fw) == ""
+
+
+def test_describe_freeword_conditions():
+    from utils.radiko_manager import describe_freeword_conditions
+    fw = {"exclude_rerun": True, "weekdays": [0, 1, 2, 3, 4], "time_from": "22:00", "time_to": "03:00"}
+    assert describe_freeword_conditions(fw) == "再放送除外・月〜金・22:00〜03:00"
+    assert describe_freeword_conditions({"weekdays": [5, 6]}) == "土日"
+    assert describe_freeword_conditions({"weekdays": [0, 2]}) == "月水"
+
+
+def test_scan_freewords_skips_reruns_and_removes_pending_rerun_reservation(manager):
+    """「再放送は録音しない」を後から付けると、まだ録っていない再放送の予約は消える"""
+    freeword = _fw_setup(manager, keyword="青春アドベンチャー")
+    day = _fw_date()
+    programs = [
+        _fw_program(day, "06:00", "07:00", "別の番組"),
+        _fw_program(day, "21:30", "21:45", "青春アドベンチャー「新作」（１）"),
+        _fw_program(day, "23:00", "23:15", "青春アドベンチャー　選「武揚伝」（１５）"),
+    ]
+    manager.scan_freewords_for_station(_FW_STATION, programs)
+    assert sorted(r["start"] for r in _fw_reservations(manager)) == ["21:30", "23:00"]
+
+    manager.update_freeword(freeword["id"], {"exclude_rerun": True})
+    manager.scan_freewords_for_station(_FW_STATION, programs)
+    assert [r["start"] for r in _fw_reservations(manager)] == ["21:30"]
+
+
+def test_scan_freewords_respects_weekdays_and_time_range(manager):
+    freeword = _fw_setup(manager)
+    manager.update_freeword(freeword["id"], {"time_from": "22:00", "time_to": "24:00"})
+    day = _fw_date()
+    weekday = datetime.strptime(day, "%Y-%m-%d").weekday()
+    programs = [
+        _fw_program(day, "18:00", "18:50", "マイ・フェイバリット・アルバム"),
+        _fw_program(day, "22:30", "23:20", "マイ・フェイバリット・アルバム"),
+    ]
+    manager.scan_freewords_for_station(_FW_STATION, programs)
+    assert [r["start"] for r in _fw_reservations(manager)] == ["22:30"]
+
+    manager.update_freeword(freeword["id"], {"weekdays": [(weekday + 1) % 7]})
+    manager.scan_freewords_for_station(_FW_STATION, programs)
+    assert _fw_reservations(manager) == []

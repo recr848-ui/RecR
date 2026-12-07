@@ -1342,3 +1342,59 @@ def test_cm_fp_daily_run_marks_pending(app, monkeypatch):
     app._check_cm_fp_run_due()
     assert started == ["毎日の自動取得"]
     assert app.manager.load_settings()['cm_fp_run_pending'] is True
+
+
+def _open_freeword_dialog(app, existing=None):
+    toplevels_before = set(app.root.winfo_children())
+    app._open_freeword_dialog(existing=existing)
+    return next(
+        w for w in app.root.winfo_children()
+        if w not in toplevels_before and isinstance(w, tk.Toplevel)
+    )
+
+
+def test_new_freeword_excludes_reruns_by_default_but_old_ones_keep_behavior(app):
+    """新しく登録するキーワードは「再放送は録音しない」が既定でオン。
+    以前の版で登録したキーワード（項目が無い）は、編集して保存してもオフのまま"""
+    dialog = _open_freeword_dialog(app)
+    try:
+        entry = _find_widgets(dialog, cls_name="TEntry")[0]
+        entry.insert(0, "新しいキーワード")
+        _find_widgets(dialog, cls_name="TButton", text="保存")[0].invoke()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+    new = next(fw for fw in app.manager.load_freewords() if fw['keyword'] == "新しいキーワード")
+    assert new['exclude_rerun'] is True
+    assert new['weekdays'] is None and new['time_from'] == ''
+
+    old = app.manager.add_freeword({'keyword': "古いキーワード", 'stations': ['TBS']})
+    dialog = _open_freeword_dialog(app, existing=old)
+    try:
+        _find_widgets(dialog, cls_name="TButton", text="保存")[0].invoke()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+    assert app.manager.get_freeword(old['id'])['exclude_rerun'] is False
+
+
+def test_freeword_dialog_saves_weekdays_and_time_range(app):
+    old = app.manager.add_freeword({'keyword': "キーワード", 'stations': ['TBS']})
+    dialog = _open_freeword_dialog(app, existing=old)
+    try:
+        _find_widgets(dialog, cls_name="TCheckbutton", text="曜日を指定")[0].invoke()
+        _find_widgets(dialog, cls_name="TCheckbutton", text="土")[0].invoke()
+        _find_widgets(dialog, cls_name="TCheckbutton", text="時間帯を指定")[0].invoke()
+        entries = _find_widgets(dialog, cls_name="TEntry")
+        time_from, time_to = entries[1], entries[2]
+        time_from.delete(0, tk.END)
+        time_from.insert(0, "22:00")
+        time_to.delete(0, tk.END)
+        time_to.insert(0, "3:00")
+        _find_widgets(dialog, cls_name="TButton", text="保存")[0].invoke()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+    saved = app.manager.get_freeword(old['id'])
+    assert saved['weekdays'] == [0, 1, 2, 3, 4, 5]
+    assert (saved['time_from'], saved['time_to']) == ("22:00", "03:00")

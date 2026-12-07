@@ -1,10 +1,30 @@
 """フリーワード予約の照合と、キャッシュ済み番組表のキーワード検索"""
 
 import logging
+import re
+import unicodedata
 import uuid
 from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
+
+# 再放送の印（番組名をNFKCで正規化してから照合する。全角の括弧・英字・空白は半角になる）
+# 全局：括弧で囲んだ「再」「再放送」「REPEAT」「アーカイブ」
+#   例：（再）町田徹のふかぼり！／［再］青春ラジメニア／ラジオ健康相談(再放送)／
+#       THE MUSIC OF NOTE (REPEAT)／THE GREAT TRACKSTAR（アーカイブ）
+#   括弧なしの「再」は「再燃」「再生工場」などを、括弧なしの「アーカイブ」は
+#   「レコードアーカイブス」のような番組名を誤って除くので見ない
+_RERUN_BRACKETED = re.compile(r'[(\[【]\s*(?:再放送|再|repeat|アーカイブ)\s*[)\]】]', re.IGNORECASE)
+# NHKだけ：「選」（過去の放送から選んだ回）。「青春アドベンチャー　選「…」」
+#   「…アルバム選「…」」「ＦＭシアター　選　…」「…”スピーカーズコーナー”選　…」。
+#   選の前が空白・”」で後ろが空白・「・▽・末尾、または選の直後が「のときだけ。
+#   「文芸選評」「大統領選　」「話芸１００選」「傑作選２」「選ぶ」は再放送ではない
+_NHK_RERUN_SEN = re.compile(r'(?:^|[\s”」])選(?=[\s「▽]|$)|選(?=「)')
+# NHKだけ：「アンコール」「アーカイブ（ス）」は括弧なしでも再放送
+#   （「人生のみちしるべアンコール」「深夜便アーカイブス」「こだわりさん　アーカイブ」）
+_NHK_RERUN_WORDS = re.compile(r'アンコール|アーカイブ')
+
+WEEKDAY_LABELS = "月火水木金土日"
 
 
 def keyword_matches(keyword, haystack):
@@ -17,6 +37,87 @@ def keyword_matches(keyword, haystack):
     if not terms:
         return False
     return all(term in haystack for term in terms)
+
+
+def program_haystack(program):
+    """キーワード照合の対象（番組名・概要・出演者をつなげて小文字にしたもの）"""
+    return " ".join([
+        program.get('title') or '', program.get('desc') or '', program.get('pfm') or ''
+    ]).lower()
+
+
+def is_rerun_title(title, station):
+    """番組名に再放送の印があるか（説明文は見ない。本放送の説明文にも
+    「再放送：毎週（日）…」と書く局があるため）"""
+    title = unicodedata.normalize('NFKC', title or '')
+    if _RERUN_BRACKETED.search(title):
+        return True
+    if (station or '').startswith("NHK"):
+        return bool(_NHK_RERUN_SEN.search(title) or _NHK_RERUN_WORDS.search(title))
+    return False
+
+
+def parse_hhmm(text):
+    """「HH:MM」を0時からの分にする（00:00〜24:00。読めなければ None）"""
+    m = re.fullmatch(r'\s*(\d{1,2}):(\d{2})\s*', text or '')
+    if not m:
+        return None
+    hour, minute = int(m.group(1)), int(m.group(2))
+    if minute >= 60 or hour * 60 + minute > 24 * 60:
+        return None
+    return hour * 60 + minute
+
+
+def _start_in_time_range(start, time_from, time_to):
+    """開始時刻が [time_from, time_to) に入るか。time_from > time_to なら日付をまたぐ範囲"""
+    s, f, t = parse_hhmm(start), parse_hhmm(time_from), parse_hhmm(time_to)
+    if s is None or f is None or t is None or f == t:
+        return True
+    if f < t:
+        return f <= s < t
+    return s >= f or s < t
+
+
+def freeword_exclusion_reason(freeword, station, program):
+    """キーワードに一致した番組を、フリーワードの条件で除くときの理由
+    （除かないなら None）。理由は「再放送」「曜日」「時間帯」のいずれか
+
+    曜日は radiko の放送日（5時始まり、番組の date_iso）で数える。深夜1時の番組は
+    前の日の曜日になる。
+    """
+    if freeword.get('exclude_rerun') and is_rerun_title(program.get('title'), station):
+        return "再放送"
+    weekdays = freeword.get('weekdays')
+    if weekdays is not None:
+        try:
+            weekday = datetime.strptime(program.get('date_iso') or '', "%Y-%m-%d").weekday()
+        except ValueError:
+            weekday = None
+        if weekday is not None and weekday not in weekdays:
+            return "曜日"
+    if freeword.get('time_from') and freeword.get('time_to'):
+        if not _start_in_time_range(program.get('start'), freeword['time_from'], freeword['time_to']):
+            return "時間帯"
+    return None
+
+
+def describe_freeword_conditions(freeword):
+    """フリーワード一覧に出す条件の説明（例：「再放送除外・月〜金・22:00〜03:00」）"""
+    parts = []
+    if freeword.get('exclude_rerun'):
+        parts.append("再放送除外")
+    weekdays = freeword.get('weekdays')
+    if weekdays is not None:
+        days = sorted(set(weekdays))
+        if days == [0, 1, 2, 3, 4]:
+            parts.append("月〜金")
+        elif days == [5, 6]:
+            parts.append("土日")
+        else:
+            parts.append("".join(WEEKDAY_LABELS[d] for d in days) or "曜日なし")
+    if freeword.get('time_from') and freeword.get('time_to'):
+        parts.append(f"{freeword['time_from']}〜{freeword['time_to']}")
+    return "・".join(parts)
 
 
 class FreewordMixin:
@@ -111,11 +212,12 @@ class FreewordMixin:
             if start_dt <= now:
                 continue
 
-            haystack = " ".join([
-                program.get('title') or '', program.get('desc') or '', program.get('pfm') or ''
-            ]).lower()
+            haystack = program_haystack(program)
             matched = next(
-                (fw for fw in freewords if keyword_matches(fw['keyword'], haystack)), None
+                (fw for fw in freewords
+                 if keyword_matches(fw['keyword'], haystack)
+                 and freeword_exclusion_reason(fw, station, program) is None),
+                None
             )
             if not matched:
                 continue
@@ -224,7 +326,8 @@ class FreewordMixin:
 
         実際に予約が作られるかどうかを保存前に確認できるよう、フリーワード登録
         ダイアログのプレビュー表示用に用意した検索専用メソッド（このメソッド自体は
-        予約を作成しない）。
+        予約を作成しない）。再放送・曜日・時間帯の条件はここでは見ないので、
+        呼び出し側で freeword_exclusion_reason を使って分ける。
 
         Args:
             keyword (str): 検索キーワード
@@ -249,10 +352,7 @@ class FreewordMixin:
                     if not start_dt or start_dt <= now:
                         continue
 
-                haystack = " ".join([
-                    program.get('title') or '', program.get('desc') or '', program.get('pfm') or ''
-                ]).lower()
-                if keyword_matches(keyword, haystack):
+                if keyword_matches(keyword, program_haystack(program)):
                     results.append((station, program))
 
         return results

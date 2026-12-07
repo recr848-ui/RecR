@@ -25,10 +25,16 @@ from utils.radiko_manager.metadata import MetadataMixin
 from utils.radiko_manager.schedule import ScheduleFetchMixin
 
 from utils.radiko_manager.audio import _LiveAudioBuffer
-from utils.radiko_manager.freeword import keyword_matches
+from utils.radiko_manager.freeword import (
+    WEEKDAY_LABELS, describe_freeword_conditions, freeword_exclusion_reason, is_rerun_title,
+    keyword_matches, parse_hhmm,
+)
 
 # 他モジュール・テストから utils.radiko_manager 経由で参照される名前
-__all__ = ["RadikoManager", "keyword_matches", "_LiveAudioBuffer"]
+__all__ = [
+    "RadikoManager", "keyword_matches", "_LiveAudioBuffer", "WEEKDAY_LABELS",
+    "describe_freeword_conditions", "freeword_exclusion_reason", "is_rerun_title", "parse_hhmm",
+]
 
 logger = logging.getLogger(__name__)
 
