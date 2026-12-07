@@ -8,7 +8,8 @@ on:
     branches: [minimal-ffmpeg]
     paths:
       - .github/workflows/minimal-ffmpeg.yml
-      - tools/minimal-ffmpeg/**
+      - tools/minimal-ffmpeg/build-ffmpeg.sh
+      - tools/minimal-ffmpeg/check_av.py
 
 env:
   PYAV_VERSION: v18.1.0
@@ -65,8 +66,9 @@ jobs:
       - name: Install wheel and RecR requirements
         shell: bash
         run: |
-          python -m pip install wheelhouse/*.whl
+          # requirements.txt はリポジトリに置いた wheel を指すので、そのあとで今回作った wheel に入れ替える
           python -m pip install -r requirements-dev.txt
+          python -m pip install --force-reinstall --no-deps wheelhouse/*.whl
 
       - name: Check FFmpeg components
         run: python tools/minimal-ffmpeg/check_av.py

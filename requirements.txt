@@ -1,5 +1,7 @@
 requests==2.34.2
-av==18.1.0
+# PyAV 18.1.0 を、RecRが使う音声機能だけのFFmpeg（LGPL）で作り直したもの（Windows・Python 3.14用）。
+# 作り方は tools/minimal-ffmpeg/README.md。リポジトリの直下で pip install すること
+./tools/minimal-ffmpeg/wheels/av-18.1.0-cp314-cp314-win_amd64.whl
 sounddevice==0.5.6
 numpy==2.5.2
 Pillow==13.0.0

@@ -97,7 +97,7 @@ RecR/
 ## 依存ライブラリ
 
 - **requests**: HTTP リクエスト（radiko API・番組表取得）
-- **av**: 音声ストリームの取得・デコード・エンコード（AAC/MP3）
+- **av**: 音声ストリームの取得・デコード・エンコード（AAC/MP3）。RecRが使う音声機能だけの FFmpeg で作り直したものを `tools/minimal-ffmpeg/wheels/` に置いて使っています（公式版よりFFmpeg部分が約65MB→約6MB。作り方は [tools/minimal-ffmpeg/README.md](tools/minimal-ffmpeg/README.md)）
 - **sounddevice**: ライブ再生・音声デバイス出力
 - **numpy**: 音声データ処理、イコライザー表示、CMの判定
 - **Pillow**: 番組表サムネイル画像の表示
@@ -141,6 +141,12 @@ venv/Scripts/python.exe -m PyInstaller RecR.spec --noconfirm
 ## ライセンス
 
 MIT License。詳細は [LICENSE](LICENSE) を参照してください。
+
+実行ファイルには、次のライブラリを LGPL のもとで同梱しています（いずれも DLL のまま組み込んでいます）。
+ソースと、RecR用のビルド設定は [tools/minimal-ffmpeg/](tools/minimal-ffmpeg/) にあります。
+
+- [FFmpeg](https://ffmpeg.org/) 8.1.2（LGPL 2.1 以降。GPL の部品は含みません）
+- [LAME](https://lame.sourceforge.io/)（LGPL 2.0 以降）、[mpg123](https://www.mpg123.de/)（LGPL 2.1）
 
 ## 免責事項
 
