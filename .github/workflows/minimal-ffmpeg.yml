@@ -12,6 +12,8 @@ on:
 
 env:
   PYAV_VERSION: v18.1.0
+  # 日本語のメッセージをWindowsのコンソールでも出せるように
+  PYTHONUTF8: "1"
 
 jobs:
   build:
