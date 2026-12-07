@@ -154,4 +154,4 @@ MIT License。詳細は [LICENSE](LICENSE) を参照してください。
 
 ## 注記
 
-現在の版は Ver1.23 です。変更点は [お知らせ（NOTICE.md）](NOTICE.md) を参照してください。
+現在の版は Ver1.24 です。変更点は [お知らせ（NOTICE.md）](NOTICE.md) を参照してください。
