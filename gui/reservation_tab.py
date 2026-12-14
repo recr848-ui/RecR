@@ -5,6 +5,8 @@ from tkinter import ttk, messagebox
 from datetime import datetime
 import math
 
+from utils import reservation_logic
+
 
 class ReservationTabMixin:
     def _open_reservation_dialog_from_program(self, program):
@@ -130,6 +132,13 @@ class ReservationTabMixin:
 
         self.reservation_tree = tree
         self._reservation_row_map = {}
+        # 「日時/繰り返し」列は表示文字列ではなく放送日時で比べる（毎週の予約は次の回の日時）。
+        # 起動時はこの列の早い順に並べる
+        self._reservation_row_datetimes = {}
+        tree._sort_keys = {
+            "schedule": lambda item: self._reservation_row_datetimes.get(item, datetime.max)
+        }
+        self._sort_treeview_column(tree, "schedule", False)
         self._refresh_reservation_list()
 
     def _refresh_reservation_list(self):
@@ -138,6 +147,7 @@ class ReservationTabMixin:
         view = self._capture_treeview_view(tree, self._reservation_row_map)
         tree.delete(*tree.get_children())
         self._reservation_row_map = {}
+        self._reservation_row_datetimes = {}
 
         for res in self.manager.load_reservations():
             if res.get('repeat') == 'weekly':
@@ -185,6 +195,7 @@ class ReservationTabMixin:
                 )
             )
             self._reservation_row_map[item_id] = res.get('id')
+            self._reservation_row_datetimes[item_id] = reservation_logic.reservation_sort_datetime(res)
         self._restore_treeview_view(tree, self._reservation_row_map, view)
 
         # 予約の追加・変更・削除を、表示中の番組表の予約枠（囲み色）にも反映する

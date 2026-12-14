@@ -244,3 +244,23 @@ def test_hand_off_refuses_when_prior_program_runs_past_next_start():
     """番組表の上で重なる予約は、録音中の方を途中で切らない"""
     prior_end = datetime(2026, 11, 2, 1, 30, 30)
     assert not _hand_off(datetime(2026, 11, 2, 1, 0, 0), prior_end)
+
+
+# --- reservation_sort_datetime -------------------------------------------------
+
+def test_sort_datetime_uses_next_occurrence_for_weekly():
+    weekly = {"repeat": "weekly", "weekday": 3, "start": "06:00", "end": "06:30"}  # 木曜
+    sort_dt = rl.reservation_sort_datetime
+    # 2026-09-10は木曜
+    assert sort_dt(weekly, now=datetime(2026, 9, 9, 12, 0)) == datetime(2026, 9, 10, 6, 0)
+    assert sort_dt(weekly, now=datetime(2026, 9, 10, 5, 0)) == datetime(2026, 9, 10, 6, 0)
+    assert sort_dt(weekly, now=datetime(2026, 9, 10, 6, 10)) == datetime(2026, 9, 10, 6, 0)  # 放送中
+    assert sort_dt(weekly, now=datetime(2026, 9, 10, 6, 30)) == datetime(2026, 9, 17, 6, 0)
+
+
+def test_sort_datetime_keeps_past_and_late_night_once_reservations_in_place():
+    sort_dt = rl.reservation_sort_datetime
+    now = datetime(2026, 9, 10, 12, 0)
+    once = {"repeat": "once", "date_iso": "2026-09-08", "start": "01:00", "end": "02:00"}
+    assert sort_dt(once, now=now) == datetime(2026, 9, 8, 1, 0)
+    assert sort_dt({"repeat": "once"}, now=now) == datetime.max

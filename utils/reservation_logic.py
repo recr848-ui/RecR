@@ -132,6 +132,24 @@ def reservation_occurrence_program_dict(reservation, now=None):
     }
 
 
+def reservation_sort_datetime(reservation, now=None):
+    """予約一覧を日時順に並べるための放送開始datetimeを返す
+
+    1回のみの予約はその放送日時、毎週の予約は次の回（放送中ならその回）の日時。
+    日時が分からない予約は最後に並ぶよう datetime.max を返す。
+    """
+    now = now or datetime.now()
+    occurrence = reservation_occurrence_program_dict(reservation, now=now)
+    if occurrence is None:
+        return datetime.max
+    start_dt, end_dt = program_air_window(occurrence)
+    if start_dt is None:
+        return datetime.max
+    if reservation.get('repeat') == 'weekly' and end_dt <= now:
+        start_dt += timedelta(days=7)
+    return start_dt
+
+
 def reservation_is_overdue_pending(reservation, is_recording_active_fn, now=None):
     """予約が「待機中」のまま、録音終了予定時刻を過ぎてしまっているか
     （＝実行されるはずだったのに実行されなかった予約）を判定する

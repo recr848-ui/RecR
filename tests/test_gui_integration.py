@@ -1608,3 +1608,37 @@ def test_dialog_settings_survive_restart(app):
     for key, value in saved.items():
         if key != 'full_schedule_refresh_time':
             assert loaded[key] == value, key
+
+
+# --- 予約一覧の初期の並び ------------------------------------------------------
+
+def test_reservation_list_is_sorted_by_air_time_by_default(app):
+    now = datetime.now()
+
+    def add(title, start_dt, **extra):
+        app.manager.add_reservation({
+            'station': "NHK-FM", 'repeat': 'once', 'date_iso': start_dt.strftime("%Y-%m-%d"),
+            'start': start_dt.strftime("%H:%M"),
+            'end': (start_dt + timedelta(minutes=30)).strftime("%H:%M"), 'title': title, **extra,
+        })
+
+    weekly_start = now + timedelta(days=2)
+    add("3日後", now + timedelta(days=3))
+    add("毎週（次は2日後）", weekly_start, repeat='weekly', weekday=weekly_start.weekday())
+    add("録音済み", now - timedelta(days=1), last_run_date="2026-01-01", last_result='success')
+    add("明日", now + timedelta(days=1))
+    app._refresh_reservation_list()
+
+    tree = app.reservation_tree
+
+    def titles():
+        return [tree.set(item, "title") for item in tree.get_children("")]
+
+    expected = ["録音済み", "明日", "毎週（次は2日後）", "3日後"]
+    assert titles() == expected
+
+    # 最初に見出しをクリックしたら逆順になり、一覧を作り直しても保たれる
+    tree.tk.call(tree.heading("schedule", "command"))
+    assert titles() == expected[::-1]
+    app._refresh_reservation_list()
+    assert titles() == expected[::-1]
