@@ -56,6 +56,7 @@ def _cancel_periodic_jobs(recr_app):
         "_recording_watch_job",
         "_rec_blink_job",
         "_area_check_job",
+        "_disk_check_job",
     ):
         job = getattr(recr_app, job_attr, None)
         if job:
@@ -1403,6 +1404,98 @@ def test_freeword_dialog_saves_weekdays_and_time_range(app):
     saved = app.manager.get_freeword(old['id'])
     assert saved['weekdays'] == [0, 1, 2, 3, 4, 5]
     assert (saved['time_from'], saved['time_to']) == ("22:00", "03:00")
+
+
+# --- 録音保存先の空き容量の警告 ------------------------------------------------
+
+_GB = 1024 ** 3
+_MB = 1024 ** 2
+
+
+@pytest.fixture
+def disk_warnings(app, monkeypatch):
+    shown = []
+    monkeypatch.setattr(messagebox, "showwarning", lambda title, message, **k: shown.append(message))
+    return shown
+
+
+def test_disk_space_warns_once_a_day_and_again_when_critical(app, disk_warnings):
+    folder = app.manager.output_dir
+    day1, day2 = datetime(2026, 12, 14).date(), datetime(2026, 12, 15).date()
+
+    app._on_disk_space_checked(folder, 2 * _GB, today=day1)  # ちょうど2GBは十分
+    assert disk_warnings == []
+    app._on_disk_space_checked(folder, int(1.5 * _GB), today=day1)
+    app._on_disk_space_checked(folder, int(1.4 * _GB), today=day1)
+    assert len(disk_warnings) == 1
+    assert "1.5GB" in disk_warnings[0] and str(folder) in disk_warnings[0]
+
+    app._on_disk_space_checked(folder, 400 * _MB, today=day1)
+    app._on_disk_space_checked(folder, 600 * _MB, today=day1)  # 少し戻っても同じ日は繰り返さない
+    assert len(disk_warnings) == 2
+    assert "400MB" in disk_warnings[1] and "失敗するおそれ" in disk_warnings[1]
+
+    app._on_disk_space_checked(folder, 600 * _MB, today=day2)
+    assert len(disk_warnings) == 3
+
+
+def test_disk_space_warns_again_after_space_was_freed(app, disk_warnings):
+    folder = app.manager.output_dir
+    for free in (_GB, 10 * _GB, _GB):
+        app._on_disk_space_checked(folder, free)
+    assert len(disk_warnings) == 2
+
+
+def test_disk_space_warning_uses_tray_when_minimized(app, disk_warnings, monkeypatch):
+    sent = []
+    monkeypatch.setattr(app, "_tray_icon", object())
+    monkeypatch.setattr(app, "_notify_via_tray", lambda title, message: sent.append(message))
+    app._on_disk_space_checked(app.manager.output_dir, _GB)
+    assert len(sent) == 1 and disk_warnings == []
+
+
+def test_disk_space_warning_dialogs_do_not_pile_up(app, monkeypatch):
+    shown = []
+
+    def showwarning(title, message, **k):
+        shown.append(message)
+        app._notify_disk_warning("開いている間に出た次の警告")
+
+    monkeypatch.setattr(messagebox, "showwarning", showwarning)
+    app._notify_disk_warning("最初の警告")
+    app._notify_disk_warning("閉じた後の警告")
+    assert shown == ["最初の警告", "閉じた後の警告"]
+
+
+def test_check_disk_space_reschedules_and_reports_low_space(app, disk_warnings, monkeypatch):
+    monkeypatch.setattr("gui.disk_watch.free_bytes", lambda folder: _GB)
+    app.root.after_cancel(app._disk_check_job)
+    first_job = app._disk_check_job
+    app.root.after(0, app._check_disk_space)
+    deadline = time.time() + 5
+
+    def stop_when_done():
+        if disk_warnings or time.time() > deadline:
+            app.root.quit()
+        else:
+            app.root.after(20, stop_when_done)
+
+    app.root.after(20, stop_when_done)
+    app.root.mainloop()
+    assert len(disk_warnings) == 1
+    assert app._disk_check_job != first_job
+
+
+def test_free_bytes_uses_existing_parent_and_survives_errors(tmp_path, monkeypatch):
+    from gui import disk_watch
+
+    assert disk_watch.free_bytes(tmp_path / "missing" / "deeper") > 0
+
+    def broken(path):
+        raise PermissionError("つながらないドライブ")
+
+    monkeypatch.setattr(disk_watch.shutil, "disk_usage", broken)
+    assert disk_watch.free_bytes(tmp_path) is None
 
 
 # --- 録音保存先の保存と復元 ----------------------------------------------------

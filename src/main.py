@@ -46,6 +46,7 @@ from gui.freeword_tab import FreewordTabMixin
 from gui.files_tab import FilesTabMixin
 from gui.cm_fingerprint import CmFingerprintMixin
 from gui.area_watch import AreaWatchMixin
+from gui.disk_watch import DiskWatchMixin
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ class RecRApp(
     FilesTabMixin,
     CmFingerprintMixin,
     AreaWatchMixin,
+    DiskWatchMixin,
 ):
     # 番組表グリッドのレイアウト定数（縦軸=時刻、横軸=日付）
     PIXELS_PER_MINUTE = 2.0
@@ -228,6 +230,7 @@ class RecRApp(
         self._last_reservation_check_at = None
         self.setup_ui()
         self._setup_area_watch()
+        self._setup_disk_watch()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close_button)
         self._refresh_stale_stations()
         self.load_schedule_for_current_station()
