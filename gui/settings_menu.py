@@ -4,10 +4,13 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 import json
+import logging
 import os
 import webbrowser
 
 import sv_ttk
+
+logger = logging.getLogger(__name__)
 
 
 class SettingsMenuMixin:
@@ -368,11 +371,45 @@ class SettingsMenuMixin:
         )
         if not chosen:
             return
-        self.manager.output_dir = Path(chosen)
-        self.manager.output_dir.mkdir(parents=True, exist_ok=True)
+        folder = Path(chosen)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            messagebox.showerror("録音保存先", f"このフォルダは使えません:\n{chosen}\n{e}")
+            return
+        self.manager.output_dir = folder
+        self.manager.save_settings({'output_dir': str(folder)})
         if hasattr(self, 'files_tree'):
             self._refresh_files_list()
         messagebox.showinfo("録音保存先", f"録音保存先を変更しました:\n{chosen}")
+
+    def _restore_output_dir(self, settings):
+        """起動時、前回までに選んだ録音保存先に戻す
+
+        外付けドライブがつながっていない等で使えなければ、既定のフォルダに録音して
+        知らせる。次に使えるようになったら戻れるよう、設定は書き換えない。
+        """
+        saved = settings.get('output_dir')
+        if not saved:
+            return
+        folder = Path(saved)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            logger.warning(
+                f"録音保存先 {folder} を使えないため、{self.manager.output_dir} に録音します: {e}"
+            )
+            self._notify_output_dir_unavailable(folder)
+            return
+        self.manager.output_dir = folder
+
+    def _notify_output_dir_unavailable(self, folder):
+        self.root.after(
+            1000, messagebox.showwarning, "録音保存先",
+            f"録音保存先のフォルダを使えません:\n{folder}\n\n"
+            f"今回は次のフォルダに録音します:\n{self.manager.output_dir}\n\n"
+            "外付けドライブなどの場合は、つないでからRecRを起動し直すと元の保存先に戻ります。"
+        )
 
     def _on_default_station_changed(self):
         """起動時のデフォルト局が変更された時: 設定を保存する"""

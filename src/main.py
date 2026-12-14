@@ -133,6 +133,7 @@ class RecRApp(
         self.radiru_manager = RadiruManager()
         stations = self.manager.get_stations()
         settings = self.manager.load_settings()
+        self._restore_output_dir(settings)
 
         self.theme_var = tk.StringVar(value=settings.get('theme', 'light'))
         sv_ttk.set_theme(self.theme_var.get())

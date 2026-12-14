@@ -42,6 +42,29 @@ def shared_root():
         pass
 
 
+def _cancel_periodic_jobs(recr_app):
+    """アプリが after() に積んだ定期ジョブを全部キャンセルする"""
+    for job_attr in (
+        "_reservation_check_job",
+        "_reservation_list_refresh_job",
+        "_program_guide_refresh_job",
+        "_full_refresh_check_job",
+        "_missed_recovery_job",
+        "_cm_fp_check_job",
+        "_radiru_refresh_check_job",
+        "_eq_update_job",
+        "_recording_watch_job",
+        "_rec_blink_job",
+        "_area_check_job",
+    ):
+        job = getattr(recr_app, job_attr, None)
+        if job:
+            try:
+                recr_app.root.after_cancel(job)
+            except tk.TclError:
+                pass
+
+
 @pytest.fixture
 def app(monkeypatch, tmp_path, shared_root):
     """ネットワークを一切使わない、実Tkウィンドウ上のRecRAppインスタンス"""
@@ -108,25 +131,7 @@ def app(monkeypatch, tmp_path, shared_root):
     # after()に積まれた定期ジョブが残ったままだと次のテスト（や後始末後）にも
     # コールバックが飛んでしまうため、明示的に全部キャンセルしてから
     # ウィジェットを後片付けする（rootそのものは次のテストのために残す）
-    for job_attr in (
-        "_reservation_check_job",
-        "_reservation_list_refresh_job",
-        "_program_guide_refresh_job",
-        "_full_refresh_check_job",
-        "_missed_recovery_job",
-        "_cm_fp_check_job",
-        "_radiru_refresh_check_job",
-        "_eq_update_job",
-        "_recording_watch_job",
-        "_rec_blink_job",
-        "_area_check_job",
-    ):
-        job = getattr(recr_app, job_attr, None)
-        if job:
-            try:
-                shared_root.after_cancel(job)
-            except tk.TclError:
-                pass
+    _cancel_periodic_jobs(recr_app)
     for widget in list(shared_root.winfo_children()):
         widget.destroy()
     shared_root.config(menu="")
@@ -1398,3 +1403,115 @@ def test_freeword_dialog_saves_weekdays_and_time_range(app):
     saved = app.manager.get_freeword(old['id'])
     assert saved['weekdays'] == [0, 1, 2, 3, 4, 5]
     assert (saved['time_from'], saved['time_to']) == ("22:00", "03:00")
+
+
+# --- 録音保存先の保存と復元 ----------------------------------------------------
+
+def _restart_app(app):
+    """同じ設定ファイルのままアプリを起動し直した状態を作る"""
+    _cancel_periodic_jobs(app)
+    restarted = RecRApp(app.root)
+    _cancel_periodic_jobs(restarted)
+    return restarted
+
+
+def test_changed_output_dir_survives_restart(app, monkeypatch, tmp_path):
+    chosen = tmp_path / "録音 保存先"
+    monkeypatch.setattr("gui.settings_menu.filedialog.askdirectory", lambda **k: str(chosen))
+    app._change_output_dir()
+    assert app.manager.output_dir == chosen and chosen.is_dir()
+
+    assert _restart_app(app).manager.output_dir == chosen
+
+
+def test_unavailable_output_dir_falls_back_but_keeps_setting(app, monkeypatch, tmp_path):
+    default_dir = app.manager.output_dir
+    blocker = tmp_path / "blocker"
+    blocker.write_text("フォルダではない")
+    missing = blocker / "recordings"  # 作れない場所（つながっていないドライブの代わり）
+    app.manager.save_settings({'output_dir': str(missing)})
+    notices = []
+    monkeypatch.setattr(
+        RecRApp, "_notify_output_dir_unavailable", lambda self, folder: notices.append(folder), raising=False
+    )
+
+    restarted = _restart_app(app)
+    assert restarted.manager.output_dir == default_dir
+    assert notices == [missing]
+    # 次につながったときに元の保存先へ戻れるよう、設定は残しておく
+    assert restarted.manager.load_settings()['output_dir'] == str(missing)
+
+    blocker.unlink()
+    assert _restart_app(restarted).manager.output_dir == missing
+
+
+def test_change_output_dir_to_unusable_folder_keeps_current(app, monkeypatch, tmp_path):
+    before = app.manager.output_dir
+    blocker = tmp_path / "blocker"
+    blocker.write_text("フォルダではない")
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, message, **k: errors.append(message))
+    monkeypatch.setattr(
+        "gui.settings_menu.filedialog.askdirectory", lambda **k: str(blocker / "recordings")
+    )
+    app._change_output_dir()
+    assert app.manager.output_dir == before
+    assert 'output_dir' not in app.manager.load_settings()
+    assert len(errors) == 1
+
+
+def test_every_menu_setting_survives_restart(app, monkeypatch):
+    """設定・表示メニューで変えられる項目を全部変えて、再起動後も残っていることを確かめる"""
+    monkeypatch.setattr(app, "display_schedule", lambda *a, **k: None)
+    app.manager.station_mapping = {"NHK-FM": "JOAK-FM", "TBSラジオ": "TBS"}
+    monkeypatch.setattr(RadikoManager, "get_stations", lambda self: ["NHK-FM", "TBSラジオ"])
+
+    by_variable = [
+        ("theme_var", "dark", "_on_theme_changed"),
+        ("eq_mode_var", "peak", "_on_eq_mode_changed"),
+        ("format_var", "mp3", "_on_format_changed"),
+        ("bitrate_var", "320", "_on_bitrate_changed"),
+        ("filename_pattern_var", "title_date", "_on_filename_pattern_changed"),
+        ("default_station_var", "TBSラジオ", "_on_default_station_changed"),
+        ("recording_margin_var", 45, "_on_recording_margin_changed"),
+        ("prevent_sleep_var", False, "_on_prevent_sleep_changed"),
+        ("auto_recover_missed_var", False, "_on_auto_recover_missed_changed"),
+        ("schedule_font_size_var", "large", "_on_schedule_font_size_changed"),
+    ]
+    for name, value, handler in by_variable:
+        assert getattr(app, name).get() != value, name
+        getattr(app, name).set(value)
+        getattr(app, handler)()
+
+    for handler, value in (
+        ("_change_schedule_fetch_days", 7),
+        ("_change_schedule_stale_threshold", 2),
+        ("_change_max_concurrent_timefree_downloads", 6),
+    ):
+        monkeypatch.setattr(app, "_ask_integer_ja", lambda *a, _v=value, **k: _v)
+        getattr(app, handler)()
+
+    restarted = _restart_app(app)
+    for name, value, _ in by_variable:
+        assert getattr(restarted, name).get() == value, name
+    assert restarted.SCHEDULE_FETCH_DAYS == 7
+    assert restarted.SCHEDULE_STALE_THRESHOLD_DAYS == 2
+    assert restarted.manager.max_concurrent_timefree_downloads == 6
+    assert restarted.manager.recording_margin_seconds == 45
+
+
+def test_dialog_settings_survive_restart(app):
+    """専用の画面で変える設定（全局自動更新の時刻・CMフィンガープリント）が再起動後も読み込まれる"""
+    saved = {
+        'full_schedule_refresh_time': "04:30",
+        'cm_fp_enabled': True, 'cm_fp_time': "07:15", 'cm_fp_window_start': 9,
+        'cm_fp_window_end': 25, 'cm_fp_retention_days': 14, 'cm_fp_keep_audio': True,
+        'cm_chapter_auto': False,
+    }
+    app.manager.save_settings(saved)
+    restarted = _restart_app(app)
+    assert restarted.FULL_SCHEDULE_REFRESH_TIME == "04:30"
+    loaded = {**restarted.cm_fp_collector.settings, **restarted.cm_chapterer.settings}
+    for key, value in saved.items():
+        if key != 'full_schedule_refresh_time':
+            assert loaded[key] == value, key
