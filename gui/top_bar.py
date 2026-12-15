@@ -309,6 +309,8 @@ class TopBarMixin:
             line.configure(style="TabLineOn.TFrame" if on else "TabLine.TFrame")
         if key == "notice" and hasattr(self, '_notice_hash'):
             self._mark_notice_seen()
+        if hasattr(self, '_schedule_display_mode'):
+            self._update_schedule_legend(self._schedule_display_mode)
 
     def _set_tab_badge(self, key, visible):
         badge = self._tab_badges.get(key)

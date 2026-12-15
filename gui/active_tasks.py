@@ -47,7 +47,7 @@ class ActiveTasksMixin:
         widgets = self._download_progress_labels.get(key)
         if widgets is not None:
             label, bar = widgets
-            label.config(text=self._format_download_progress_text(entry))
+            label.config(text=self._format_download_status_text(entry))
             bar.config(value=self._download_percent(entry))
 
     def _unregister_active_download(self, key):
@@ -77,16 +77,35 @@ class ActiveTasksMixin:
                 remaining_text = f"（残り約{self._format_duration(remaining_seconds)}）"
         return f"{base}{percent}%{remaining_text}"
 
+    def _format_download_status_text(self, entry):
+        """帯の「進み具合」の列に出す「42%（残り約1分）」"""
+        if not entry['total']:
+            return "準備中"
+        text = self._format_download_progress_text(entry)
+        return text[text.rindex("」") + 1:].replace("（NHK聴き逃し）", "")
+
+    @staticmethod
+    def _shorten_strip_title(title, limit=36):
+        """帯の番組名は長いと他の項目が見えなくなるので、limit文字で切って「…」を付ける"""
+        title = title or ""
+        return title if len(title) <= limit else title[:limit - 1] + "…"
+
     def _format_duration(self, seconds):
         """秒数を「1時間2分」「5分」「30秒」のような大まかな日本語表記にする"""
         return reservation_logic.format_duration(seconds)
 
-    # 帯の1行に並べる件数。これを超えたら次の行に送る
-    STRIP_ITEMS_PER_ROW = 2
+    # 帯に出す件数。これより多いときは「ほか○件」にまとめ、押すと全部を出す
+    STRIP_VISIBLE_ITEMS = 2
+
+    def _toggle_strip_expanded(self):
+        self._strip_expanded = not getattr(self, '_strip_expanded', False)
+        self._refresh_active_recordings_panel()
 
     def _refresh_active_recordings_panel(self):
         """録音中・取得中の帯を、今の状態から作り直す。進行中のものが無ければ帯を隠す
 
+        1件を1行にし、見出し・局・番組名・時刻（取得は進み具合）・停止ボタンを列にそろえる
+        （何件あっても、何をしているかを縦に読めるように）。
         どの項目にも停止ボタンを付け、手動録音・予約録音・取得のどれもここから止められる。
         """
         frame = self.active_recordings_frame
@@ -97,34 +116,49 @@ class ActiveTasksMixin:
         items = []
         for station in sorted(self._active_recordings):
             info = self._active_recordings[station]
-            text = (
-                f"{station}「{info['title']}」"
-                f"{info['start_dt'].strftime('%H:%M')}-{info['end_dt'].strftime('%H:%M')}"
-            )
-            items.append(("● 録音中", "StripRec.TLabel", text, None,
+            when = f"{info['start_dt'].strftime('%H:%M')}–{info['end_dt'].strftime('%H:%M')}"
+            items.append(("● 録音中", "StripRec.TLabel", station, info['title'], when, None,
                           lambda s=station: self._stop_recording_by_station(s)))
         for key in sorted(self._active_downloads):
             entry = self._active_downloads[key]
-            items.append(("⬇ 取得中", "StripInfo.TLabel", self._format_download_progress_text(entry), entry,
+            station = entry['station']
+            if "|radiru|" in entry.get('key', ''):
+                station += "（聴き逃し）"
+            items.append(("⬇ 取得中", "StripInfo.TLabel", station, entry['title'],
+                          self._format_download_status_text(entry), entry,
                           lambda k=key: self._stop_download_by_key(k)))
 
-        for index, (heading, heading_style, text, entry, on_stop) in enumerate(items):
-            item = ttk.Frame(frame, style="Strip.TFrame")
-            item.grid(row=index // self.STRIP_ITEMS_PER_ROW, column=index % self.STRIP_ITEMS_PER_ROW,
-                      sticky=tk.W, padx=(0, 40), pady=2)
-            ttk.Label(item, text=heading, style=heading_style).pack(side=tk.LEFT)
-            label = ttk.Label(item, text=text, style="Strip.TLabel")
-            label.pack(side=tk.LEFT, padx=(6, 0))
+        hidden = len(items) - self.STRIP_VISIBLE_ITEMS
+        if hidden <= 0:
+            self._strip_expanded = False
+        expanded = getattr(self, '_strip_expanded', False)
+        shown = items if hidden <= 0 or expanded else items[:self.STRIP_VISIBLE_ITEMS]
+
+        frame.columnconfigure(2, weight=1)
+        for row, (heading, heading_style, station, title, when, entry, on_stop) in enumerate(shown):
+            pady = (0, 2) if row < len(shown) - 1 else 0
+            ttk.Label(frame, text=heading, style=heading_style).grid(row=row, column=0, sticky=tk.W, pady=pady)
+            ttk.Label(frame, text=station, style="StripInfo.TLabel").grid(
+                row=row, column=1, sticky=tk.W, padx=(12, 0), pady=pady)
+            ttk.Label(frame, text=self._shorten_strip_title(title), style="Strip.TLabel").grid(
+                row=row, column=2, sticky=tk.W, padx=(12, 0), pady=pady)
+            label = ttk.Label(frame, text=when, style="Strip.TLabel")
+            label.grid(row=row, column=3, sticky=tk.W, padx=(12, 0), pady=pady)
             if entry is not None:
                 bar = ttk.Progressbar(
-                    item, style="Strip.Horizontal.TProgressbar", length=120, maximum=100,
+                    frame, style="Strip.Horizontal.TProgressbar", length=120, maximum=100,
                     value=self._download_percent(entry)
                 )
-                bar.pack(side=tk.LEFT, padx=(12, 0))
+                bar.grid(row=row, column=4, padx=(12, 0), pady=pady)
                 self._download_progress_labels[entry['key']] = (label, bar)
-            ttk.Button(item, text="■ 停止", style="Strip.TButton", width=6, command=on_stop).pack(
-                side=tk.LEFT, padx=(12, 0)
-            )
+            ttk.Button(frame, text="■ 停止", style="Strip.TButton", command=on_stop).grid(
+                row=row, column=5, padx=(12, 0), pady=pady)
+        if hidden > 0:
+            # 最後の行の右端に置き、まとめている間は帯の高さを増やさない
+            ttk.Button(
+                frame, text="閉じる ▲" if expanded else f"ほか{hidden}件 ▼",
+                style="Strip.TButton", command=self._toggle_strip_expanded
+            ).grid(row=len(shown) - 1, column=6, padx=(12, 0), sticky=tk.E)
 
         strip = getattr(self, 'active_strip', None)
         if strip is None:

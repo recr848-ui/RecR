@@ -2185,3 +2185,66 @@ def test_cm_dialog_from_settings_returns_to_settings(app):
 def test_settings_menu_opens_the_settings_screen(app):
     labels = [app._menus[0].entrycget(i, "label") for i in range(app._menus[0].index("end") + 1)]
     assert "表示" not in labels and "設定" in labels
+
+
+def _strip_rows(app):
+    rows = {}
+    for widget in app.active_recordings_frame.grid_slaves():
+        info = widget.grid_info()
+        rows.setdefault(int(info["row"]), {})[int(info["column"])] = widget
+    return rows
+
+
+def test_strip_puts_each_task_on_its_own_aligned_row(app):
+    long_title = "とても長い番組名" * 10
+    for i, station in enumerate(("TBS", "QRR")):
+        app._register_active_download(f"{station}|2026121510000{i}", station, f"2026121510000{i}", long_title)
+    app._update_active_download_progress("QRR|20261215100001", 21, 50)
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1]
+    # どの行も、見出し・局・番組名・進み具合・バー・停止が同じ列に並ぶ
+    for row in rows.values():
+        assert sorted(row) == [0, 1, 2, 3, 4, 5]
+        assert row[5].cget("text") == "■ 停止"
+    assert rows[0][1].cget("text") == "QRR"  # 局の名前順
+    assert rows[0][2].cget("text").endswith("…") and len(rows[0][2].cget("text")) <= 36
+    assert rows[0][3].cget("text").startswith("42%")
+    for station, i in (("TBS", 0), ("QRR", 1)):
+        app._unregister_active_download(f"{station}|2026121510000{i}")
+    assert app.active_strip.winfo_manager() == ""
+
+
+def test_strip_folds_three_or_more_tasks_into_a_more_button(app):
+    keys = [f"{station}|2026121510000{i}" for i, station in enumerate(("TBS", "QRR", "LFR", "INT"))]
+    for key in keys:
+        station, ft = key.split("|")
+        app._register_active_download(key, station, ft, "番組")
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1]
+    more = rows[1][6]
+    assert more.cget("text") == "ほか2件 ▼"
+    more.invoke()
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1, 2, 3]
+    assert rows[3][6].cget("text") == "閉じる ▲"
+    # 開いたまま件数が変わっても開いたまま。2件以下になったら閉じた状態に戻る
+    app._unregister_active_download(keys[3])
+    assert sorted(_strip_rows(app)) == [0, 1, 2]
+    app._unregister_active_download(keys[2])
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1] and 6 not in rows[1]
+    app._register_active_download(keys[2], "LFR", "20261215100002", "番組")
+    assert _strip_rows(app)[1][6].cget("text") == "ほか1件 ▼"
+    for key in keys[:3]:
+        app._unregister_active_download(key)
+
+
+def test_guide_legend_shows_only_on_the_guide_tab(app):
+    app.select_tab("schedule")
+    app._schedule_display_mode = "timefree"
+    app._update_schedule_legend("timefree")
+    assert app.legend_label.cget("text")
+    app.select_tab("notice")
+    assert app.legend_label.cget("text") == ""
+    app.select_tab("schedule")
+    assert app.legend_label.cget("text")

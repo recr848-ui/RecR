@@ -734,7 +734,8 @@ class ScheduleTabMixin:
         label = getattr(self, 'legend_label', None)
         if label is None:
             return
-        if mode != 'timefree':
+        # 番組表タブを開いているときだけ出す（ほかのタブには関係がないので）
+        if mode != 'timefree' or getattr(self, '_current_tab', 'schedule') != 'schedule':
             label.config(text="")
             return
         text = "灰色系: 放送済み　赤系: 放送前"
