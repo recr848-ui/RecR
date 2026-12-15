@@ -1,7 +1,7 @@
 """ダイアログ・時刻/日付入力・Treeview・操作ロックなど画面共通の部品"""
 
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk, messagebox
 from datetime import datetime
 import calendar
 
@@ -9,26 +9,6 @@ from gui import theme
 
 
 class WidgetHelpersMixin:
-    def _ask_integer_ja(self, title, prompt, initialvalue, minvalue, maxvalue):
-        """整数入力ダイアログ（エラーメッセージを日本語で表示する）"""
-        value = initialvalue
-        while True:
-            text = simpledialog.askstring(title, prompt, initialvalue=value)
-            if text is None:
-                return None
-            try:
-                value = int(text)
-            except ValueError:
-                messagebox.showerror("入力エラー", "整数を入力してください。")
-                continue
-            if value < minvalue or value > maxvalue:
-                messagebox.showerror(
-                    "入力エラー",
-                    f"{minvalue}〜{maxvalue}の範囲で入力してください。"
-                )
-                continue
-            return value
-
     def _create_list_treeview(self, list_frame, columns, on_double_click):
         """一覧タブ共通の、列見出しクリックで並べ替えできる複数選択Treeviewを作る
 
@@ -140,21 +120,30 @@ class WidgetHelpersMixin:
         ("TRadiobutton", ""): "Dialog.TRadiobutton",
     }
 
-    def _create_dialog(self, title, heading=None, modal=True):
+    def _create_dialog(self, title, heading=None, modal=True, parent=None):
         """見本の形のダイアログを作る（まだ表示しない）
 
         パネル色の背景に見出しを置き、右下にボタンを並べる。中身は body に置き、
         ボタンは buttons に右から順に pack(side=tk.RIGHT) する。最後に _show_dialog を呼ぶ。
 
+        parent: ほかのダイアログから開くときの、そのダイアログ。閉じたら操作をそちらに戻す
+
         Returns:
             (tk.Toplevel, ttk.Frame body, ttk.Frame buttons)
         """
-        dialog = tk.Toplevel(self.root)
+        owner = parent or self.root
+        dialog = tk.Toplevel(owner)
         dialog.withdraw()
         dialog.title(title)
-        dialog.transient(self.root)
+        dialog.transient(owner)
         if modal:
             dialog.grab_set()
+        if parent is not None:
+            def give_back(event):
+                if event.widget is dialog and parent.winfo_exists():
+                    parent.grab_set()
+                    parent.focus_force()
+            dialog.bind("<Destroy>", give_back, add="+")
         dialog.resizable(False, False)
         dialog.configure(background=self.colors["panel"])
 
@@ -233,7 +222,10 @@ class WidgetHelpersMixin:
             dialog.focus_force()
 
     def _show_dialog(self, dialog, scrim=True):
-        """ダイアログを、後ろを暗くしてメインウィンドウの中央に出す"""
+        """ダイアログを、後ろを暗くしてメインウィンドウの中央に出す
+        （ほかのダイアログから開いたものは、幕を重ねない）"""
+        if dialog.master is not self.root:
+            scrim = False
         self._restyle_dialog_widgets(dialog)
         self._center_dialog_over_parent(dialog)
         if scrim:

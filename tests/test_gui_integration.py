@@ -1245,8 +1245,13 @@ def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
     # 前からある局はチェック状態を引き継ぐ
     assert app.search_station_vars["NHK-FM"].get() is False
     assert app.search_station_vars["RKBラジオ"].get() is True
-    menu = app.default_station_menu
-    assert [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)] == stations
+    # 設定画面の「起動時の局」も新しい局一覧になる
+    dialog = app._open_settings_dialog()
+    try:
+        combos = [w for w in _walk(dialog) if isinstance(w, ttk.Combobox)]
+        assert any(list(c.cget("values")) == stations for c in combos)
+    finally:
+        dialog.destroy()
     # 新しいエリアに無い局を選んでいたら、新しいエリアの局に切り替わる
     assert app.schedule_station_var.get() == "NHK-FM"
 
@@ -1551,7 +1556,7 @@ def test_change_output_dir_to_unusable_folder_keeps_current(app, monkeypatch, tm
 
 
 def test_every_menu_setting_survives_restart(app, monkeypatch):
-    """設定・表示メニューで変えられる項目を全部変えて、再起動後も残っていることを確かめる"""
+    """設定画面・上部バー・番組表で変えられる項目を全部変えて、再起動後も残っていることを確かめる"""
     monkeypatch.setattr(app, "display_schedule", lambda *a, **k: None)
     app.manager.station_mapping = {"NHK-FM": "JOAK-FM", "TBSラジオ": "TBS"}
     monkeypatch.setattr(RadikoManager, "get_stations", lambda self: ["NHK-FM", "TBSラジオ"])
@@ -1573,13 +1578,7 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
         getattr(app, name).set(value)
         getattr(app, handler)()
 
-    for handler, value in (
-        ("_change_schedule_fetch_days", 7),
-        ("_change_schedule_stale_threshold", 2),
-        ("_change_max_concurrent_timefree_downloads", 6),
-    ):
-        monkeypatch.setattr(app, "_ask_integer_ja", lambda *a, _v=value, **k: _v)
-        getattr(app, handler)()
+    app._apply_setting_changes({'fetch_days': 7, 'stale': 2, 'downloads': 6})
 
     restarted = _restart_app(app)
     for name, value, _ in by_variable:
@@ -2084,3 +2083,105 @@ def test_calendar_belongs_to_the_dialog_and_marks_the_chosen_day(app):
         assert entry.get() == "2030-03-20"
     finally:
         dialog.destroy()
+
+
+def _settings_widgets(dialog):
+    """設定画面の部品を、左のラベル名で引けるようにする"""
+    found = {}
+    for widget in _walk(dialog):
+        if isinstance(widget, ttk.Label) and widget.winfo_manager() == "grid":
+            info = widget.grid_info()
+            if int(info["column"]) == 0:
+                for other in widget.master.grid_slaves(row=int(info["row"]), column=1):
+                    found[widget.cget("text")] = other
+    return found
+
+
+def _press(dialog, text):
+    next(w for w in _walk(dialog) if isinstance(w, ttk.Button) and w.cget("text") == text).invoke()
+
+
+def test_settings_dialog_applies_only_on_save(app, monkeypatch):
+    monkeypatch.setattr(app, "_run_missed_reservation_recovery", lambda: None)
+    dialog = app._open_settings_dialog()
+    fields = _settings_widgets(dialog)
+    # 取得日数の入力欄（数字の欄は Frame の中の Entry）
+    fetch_entry = next(w for w in _walk(fields["取得日数"]) if w.winfo_class() == "TEntry")
+    fetch_entry.delete(0, tk.END)
+    fetch_entry.insert(0, "5")
+    fields["ファイル名の形式"].set("番組名_日付")
+    fields["ファイル名の形式"].event_generate("<<ComboboxSelected>>")
+    app.root.update()
+    # キャンセルなら何も変わらない
+    _press(dialog, "キャンセル")
+    assert not dialog.winfo_exists()
+    assert app.SCHEDULE_FETCH_DAYS != 5
+    assert app.filename_pattern_var.get() == "station_datetime"
+
+    dialog = app._open_settings_dialog()
+    fields = _settings_widgets(dialog)
+    fetch_entry = next(w for w in _walk(fields["取得日数"]) if w.winfo_class() == "TEntry")
+    fetch_entry.delete(0, tk.END)
+    fetch_entry.insert(0, "5")
+    fields["ファイル名の形式"].set("番組名_日付")
+    eq_radio = next(w for w in _walk(fields["イコライザー表示"])
+                    if isinstance(w, ttk.Radiobutton) and w.cget("text") == "スペクトラム")
+    eq_radio.invoke()
+    _press(dialog, "保存")
+    assert not dialog.winfo_exists()
+    assert app.SCHEDULE_FETCH_DAYS == 5
+    assert app.filename_pattern_var.get() == "title_date"
+    assert app.eq_mode_var.get() == "spectrum"
+    saved = app.manager.load_settings()
+    assert saved["schedule_fetch_days"] == 5
+    assert saved["recording_filename_pattern"] == "title_date"
+    assert saved["eq_mode"] == "spectrum"
+
+
+def test_settings_dialog_keeps_open_on_a_bad_number(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, message, **k: errors.append(message))
+    dialog = app._open_settings_dialog()
+    try:
+        fields = _settings_widgets(dialog)
+        entry = next(w for w in _walk(fields["タイムフリー同時DL"]) if w.winfo_class() == "TEntry")
+        entry.delete(0, tk.END)
+        entry.insert(0, "11")
+        _press(dialog, "保存")
+        assert dialog.winfo_exists()
+        assert errors == ["「タイムフリー同時DL」は1〜10の範囲で入力してください。"]
+        assert "max_concurrent_timefree_downloads" not in app.manager.load_settings()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_settings_dialog_changes_output_dir_on_save(app, monkeypatch, tmp_path):
+    chosen = tmp_path / "新しい保存先"
+    monkeypatch.setattr("gui.settings_dialog.filedialog.askdirectory", lambda **k: str(chosen))
+    dialog = app._open_settings_dialog()
+    _press(dialog, "変更")
+    assert app.manager.output_dir != chosen  # 選んだだけでは変わらない
+    _press(dialog, "保存")
+    assert app.manager.output_dir == chosen and chosen.is_dir()
+    assert app.manager.load_settings()["output_dir"] == str(chosen)
+
+
+def test_cm_dialog_from_settings_returns_to_settings(app):
+    dialog = app._open_settings_dialog()
+    try:
+        _press(dialog, "CMフィンガープリント…")
+        cm = next(w for w in dialog.winfo_children()
+                  if isinstance(w, tk.Toplevel) and w.title() == "CMフィンガープリント取得")
+        assert cm.grab_current() is cm
+        _press(cm, "閉じる")
+        app.root.update()
+        assert not cm.winfo_exists()
+        assert dialog.grab_current() is dialog
+    finally:
+        dialog.destroy()
+
+
+def test_settings_menu_opens_the_settings_screen(app):
+    labels = [app._menus[0].entrycget(i, "label") for i in range(app._menus[0].index("end") + 1)]
+    assert "表示" not in labels and "設定" in labels

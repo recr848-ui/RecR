@@ -30,6 +30,7 @@ from gui.tray import TrayMixin
 from gui.top_bar import TopBarMixin
 from gui.meters import MetersMixin
 from gui.settings_menu import SettingsMenuMixin
+from gui.settings_dialog import SettingsDialogMixin
 from gui.widgets import WidgetHelpersMixin
 from gui.schedule_refresh import ScheduleRefreshMixin
 from gui.record_tab import RecordTabMixin
@@ -57,6 +58,7 @@ class RecRApp(
     TrayMixin,
     MetersMixin,
     SettingsMenuMixin,
+    SettingsDialogMixin,
     WidgetHelpersMixin,
     ScheduleRefreshMixin,
     RecordTabMixin,

@@ -63,7 +63,7 @@ class AreaWatchMixin:
     def _on_area_changed(self):
         """エリアが変わって局一覧が取り直された（メインスレッドで実行）
 
-        局を選ぶ欄・メニュー・チェックボックスを新しい局一覧で作り直し、
+        局を選ぶ欄・チェックボックスを新しい局一覧で作り直し、
         新しいエリアの局の番組表を取得する。
         """
         stations = self.manager.get_stations()
@@ -71,8 +71,6 @@ class AreaWatchMixin:
             self.area_label.config(text=self._area_label_text())
         if hasattr(self, 'station_combo'):
             self.station_combo.config(values=stations)
-        if hasattr(self, 'default_station_menu'):
-            self._build_default_station_menu()
         if hasattr(self, 'search_station_grid'):
             self._build_search_station_checkboxes()
 
