@@ -313,6 +313,9 @@ class TopBarMixin:
         ttk.Label(row, textvariable=self.status_var, style="Status.TLabel").pack(side=tk.LEFT)
         self.playing_label = ttk.Label(row, text="", style="Status.TLabel")
         self.playing_label.pack(side=tk.LEFT, padx=(16, 0))
+        # 過去7日の番組表を出しているときの色の説明
+        self.legend_label = ttk.Label(row, text="", style="Status.TLabel")
+        self.legend_label.pack(side=tk.LEFT, padx=(16, 0))
         self.output_dir_label = ttk.Label(row, text="", style="Status.TLabel")
         self.output_dir_label.pack(side=tk.RIGHT)
         self._update_status_row()

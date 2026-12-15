@@ -652,11 +652,13 @@ def test_timefree_columns_ordered_oldest_to_newest_left_to_right(app):
         for w in cell.winfo_children()
         if w.winfo_class() == 'TLabel'
     ]
+    # 過去7日は、データのない日も含めて常に7列（右端が今日）
+    assert len(labels) == 7
     expected = [
         f"{(now - timedelta(days=offset)).month}/{(now - timedelta(days=offset)).day}"
         for offset in range(3, -1, -1)
     ]
-    assert labels == expected
+    assert labels[-4:] == expected
 
 
 def test_nhk_timefree_grays_out_slots_without_radiru_episode(app, monkeypatch):
@@ -1785,3 +1787,139 @@ def test_meter_defaults_to_vu_but_keeps_a_saved_choice(app):
     app.eq_mode_var.set("spectrum")
     app._on_eq_mode_changed()
     assert _restart_app(app).eq_mode_var.get() == "spectrum"
+
+
+def _guide_program(day, start, end, title, **extra):
+    return {'date': f'{day.month}/{day.day}', 'date_iso': day.strftime('%Y-%m-%d'),
+            'start': start, 'end': end, 'title': title, **extra}
+
+
+def _header_labels(app):
+    return [
+        w.cget('text') for cell in app.day_header_frame.winfo_children()
+        for w in cell.winfo_children() if w.winfo_class() == 'TLabel'
+    ]
+
+
+def test_next_week_shows_seven_empty_columns_with_dates(app):
+    today = datetime.now().date()
+    programs = [_guide_program(today, '23:00', '23:30', '今日の番組')]
+    app._schedule_week_offset = 1
+    app.display_schedule(programs, mode='upcoming')
+    labels = _header_labels(app)
+    assert len(labels) == 7
+    first = today + timedelta(days=7)
+    assert labels[0].startswith(f"{first.month}/{first.day}(")
+    assert any("この週の番組表はまだありません" in t for t in _canvas_texts(app.schedule_canvas))
+    app._schedule_week_offset = 0
+    app.display_schedule(programs, mode='upcoming')
+    assert _header_labels(app)[0] == f"{today.month}/{today.day}"
+
+
+def test_columns_stretch_to_the_window_width(app):
+    app.schedule_canvas.update_idletasks()
+    width = app.schedule_canvas.winfo_width()
+    expected = max(app.SCHEDULE_MIN_COLUMN_WIDTH, (width - app.TIME_LABEL_WIDTH - 2) // 7)
+    assert app._schedule_column_width() == expected
+
+
+def test_guide_text_is_cleaned_for_display_only(app):
+    today = datetime.now().date()
+    program = _guide_program(today, '23:00', '23:50', 'Ｅｌｖ１ｓ', desc='特集<br>です')
+    app.display_schedule([program], mode='upcoming')
+    texts = _canvas_texts(app.schedule_canvas)
+    assert any("Elv1s" in t for t in texts)
+    assert not any("<br>" in t for t in texts)
+    assert program['title'] == 'Ｅｌｖ１ｓ'  # 元のデータは変えない
+
+
+def test_radiru_mark_is_removed_when_the_episode_is_not_available(app, monkeypatch):
+    day = datetime.now() - timedelta(days=1)
+    programs = [_guide_program(day, '18:00', '18:50', 'マイ・フェイバリット・アルバム')]
+    entry = {'series_site_id': 'S', 'corner_site_id': '01', 'title': 'x'}
+    monkeypatch.setattr(app.radiru_manager, "load_index", lambda: {})
+    monkeypatch.setattr(app.radiru_manager, "find_series_for_program", lambda *a, **k: entry)
+    monkeypatch.setattr(app.radiru_manager, "fetch_series_episodes", lambda *a: [])
+    started = []
+    monkeypatch.setattr(RecRApp, "_start_radiru_episode_check", lambda self, checks: started.append(checks))
+    app.schedule_station_var.set("NHK FM(東京)")
+    app.display_schedule(programs, mode='timefree')
+    assert "聴" in _canvas_texts(app.schedule_canvas)
+    assert "聴き逃しで取得可" in app.legend_label.cget("text")
+
+    app._radiru_episode_check_worker(app._radiru_check_generation, started[0])
+    app.root.update()
+    texts = _canvas_texts(app.schedule_canvas)
+    assert "聴" not in texts
+    assert any(t.startswith("18:00 マイ") for t in texts)
+
+    app.display_schedule(programs, mode='upcoming')
+    assert app.legend_label.cget("text") == ""
+
+
+def test_view_buttons_switch_week_and_timefree(app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(app, "load_schedule_for_current_station", lambda: calls.append(('up', app._schedule_week_offset)))
+    monkeypatch.setattr(app, "load_timefree_schedule_for_current_station", lambda: calls.append(('tf', None)))
+    for view in ('week1', 'timefree', 'week0'):
+        app.schedule_view_var.set(view)
+        app._on_schedule_view_changed()
+    assert calls == [('up', 1), ('tf', None), ('up', 0)]
+    assert app.schedule_mode_var.get() == 'upcoming'
+
+
+def test_search_opens_in_place_of_the_guide_and_jumps_back(app, monkeypatch):
+    station = app.schedule_station_var.get()
+    later = datetime.now().date() + timedelta(days=9)
+    program = _guide_program(later, '21:00', '22:00', 'クラシックの時間')
+    app.manager.save_schedule_cache(station, [program])
+    for name, var in app.search_station_vars.items():
+        var.set(name == station)
+
+    app.guide_search_entry.focus_set()
+    app.root.update()
+    app.guide_search_var.set("クラシック")
+    app._search_placeholder_shown = False
+    app._on_guide_search_enter()
+    assert app._search_panel_visible
+    assert app.search_panel.winfo_manager() == "pack" and app._grid_container.winfo_manager() == ""
+    rows = app.search_results_tree.get_children()
+    assert len(rows) == 1
+
+    app.search_results_tree.selection_set(rows[0])
+    app.root.update()
+    assert not app._search_panel_visible
+    assert app._grid_container.winfo_manager() == "pack"
+    assert app.schedule_view_var.get() == 'week1'  # 9日後の番組なので次の週
+
+
+def test_search_placeholder_is_not_searched(app):
+    app.root.focus_force()
+    app.schedule_canvas.focus_set()
+    app.root.update()
+    assert app.guide_search_var.get() == app.SEARCH_PLACEHOLDER
+    app._on_guide_search_enter()
+    assert not app._search_panel_visible
+
+
+def test_font_size_menu_updates_the_saved_setting(app, monkeypatch):
+    monkeypatch.setattr(app, "display_schedule", lambda *a, **k: None)
+    app.schedule_font_label_var.set("大")
+    app._on_font_label_selected()
+    assert app.schedule_font_size_var.get() == 'large'
+    assert app.manager.load_settings()['schedule_font_size'] == 'large'
+
+
+def test_tooltip_stays_on_screen(app):
+    program = _guide_program(datetime.now().date(), '05:00', '06:00', '番組', desc='説明<br>二行目')
+
+    class Corner:
+        x_root = app.root.winfo_screenwidth() - 5
+        y_root = app.root.winfo_screenheight() - 5
+
+    app._show_tooltip(Corner, program)
+    app.root.update()
+    tip = app._tooltip
+    assert tip.winfo_rootx() + tip.winfo_width() <= app.root.winfo_screenwidth()
+    assert tip.winfo_rooty() + tip.winfo_height() <= app.root.winfo_screenheight()
+    app._hide_tooltip()

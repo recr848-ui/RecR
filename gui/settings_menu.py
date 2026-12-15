@@ -226,6 +226,8 @@ class SettingsMenuMixin:
     def _on_schedule_font_size_changed(self):
         """番組表の文字サイズ設定切り替え時: 設定を保存し、フォント・グリッドを再構築する"""
         self.manager.save_settings({'schedule_font_size': self.schedule_font_size_var.get()})
+        if hasattr(self, 'schedule_font_label_var'):
+            self.schedule_font_label_var.set(self.FONT_SIZE_LABELS[self.schedule_font_size_var.get()])
         self._apply_schedule_font_size()
         self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
 
@@ -254,7 +256,12 @@ class SettingsMenuMixin:
             'desc': c['sub'],
             'highlight': c['rec'],
             'tooltip_bg': c['panel'],
-            'tooltip_border': c['line'],
+            'tooltip_border': c['accent'],
+            'tooltip_time': c['accent'],
+            'reserved_fill': c['sel'],
+            'today': c['accent'],
+            'now_line': c['rec'],
+            'radiru_mark_fill': c['radiru_mark_fill'],
         }
 
     def _open_output_folder(self):

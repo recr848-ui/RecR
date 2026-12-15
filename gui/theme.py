@@ -31,6 +31,7 @@ _THEMES = {
         "unaired_fill": "#fbe9ea",
         "unaired_outline": "#e3b4b7",
         "radiru_outline": "#137a4b",
+        "radiru_mark_fill": "#e3f3ea",
         "link": "#1d5bd6",
         # フォント
         "font": "Yu Gothic UI",
@@ -53,6 +54,7 @@ _THEMES = {
         "unaired_fill": "#eadde3",
         "unaired_outline": "#bf9ca9",
         "radiru_outline": "#2f6b3a",
+        "radiru_mark_fill": "#e2e8d6",
         "link": "#1f4e79",
         "font": "Yu Gothic UI",
         "head_font": "Yu Mincho",
@@ -199,6 +201,21 @@ def _apply_frame_styles(style, c, body, head):
     style.map("Popup.TRadiobutton", background=[("active", c["panel"])])
     style.configure("Chip.TButton", padding=(8, 2))
     style.configure("Wide.Accent.TButton", padding=(10, 8))
+    # 番組表の「今週／次の週／過去7日」。選んでいるものを塗る
+    style.configure(
+        "Toggle.Toolbutton", background=c["panel"], foreground=c["fg"], bordercolor=c["line"],
+        lightcolor=c["panel"], darkcolor=c["panel"], padding=(12, 5), relief="solid", anchor="center",
+    )
+    style.map(
+        "Toggle.Toolbutton",
+        background=[("selected", c["sel"]), ("active", c["sel"])],
+        lightcolor=[("selected", c["sel"]), ("active", c["sel"])],
+        darkcolor=[("selected", c["sel"]), ("active", c["sel"])],
+        relief=[("selected", "solid")],
+    )
+    style.configure("Placeholder.TEntry", foreground=c["sub"])
+    style.configure("Heading.TLabel", font=(body, size + 1, "bold"))
+    style.configure("Legend.TLabel", background=c["bg"], foreground=c["sub"], font=(body, size - 1))
 
 
 def apply(root, name):
