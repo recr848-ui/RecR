@@ -41,7 +41,7 @@ class FreewordTabMixin:
             parent,
             text="登録したキーワードは、番組表の取得・更新のたびに対象局と照合され、"
                  "一致した未来の番組が「予約録音」タブへ自動登録されます。",
-            foreground="gray30", padding=(10, 0)
+            style="Sub.TLabel", padding=(10, 0)
         ).pack(fill=tk.X)
 
         list_frame = ttk.Frame(parent, padding=10)
@@ -167,7 +167,7 @@ class FreewordTabMixin:
 
         ttk.Label(
             frame, text="番組名・概要・出演者のいずれかに部分一致した番組を自動予約します。",
-            foreground="gray30", wraplength=280
+            style="Sub.TLabel", wraplength=280
         ).grid(row=row, column=0, columnspan=2, sticky=tk.W, pady=(0, 8))
         row += 1
 
@@ -213,7 +213,7 @@ class FreewordTabMixin:
             conditions_frame,
             text="番組名に（再）［再放送］(REPEAT)などが付く番組と、NHKの「選」「アンコール」"
                  "「アーカイブ」を除きます。\n番組名に印の無い再放送は、曜日・時間帯で除いてください。",
-            foreground="gray30", wraplength=560
+            style="Sub.TLabel", wraplength=560
         ).grid(row=1, column=0, columnspan=2, sticky=tk.W, padx=(22, 0), pady=(0, 6))
 
         saved_weekdays = data.get('weekdays')
@@ -247,7 +247,7 @@ class FreewordTabMixin:
         time_to_entry.pack(side=tk.LEFT)
         ttk.Label(
             time_row, text="に始まる番組（22:00〜03:00 のように日付をまたいでも可）",
-            foreground="gray30"
+            style="Sub.TLabel"
         ).pack(side=tk.LEFT, padx=(6, 0))
         ttk.Checkbutton(
             conditions_frame, text="時間帯を指定", variable=time_on_var,
@@ -256,7 +256,7 @@ class FreewordTabMixin:
         ttk.Label(
             conditions_frame,
             text="曜日は radiko の番組表と同じく朝5時で切り替えます（深夜1時の番組は前の日の曜日）。",
-            foreground="gray30", wraplength=560
+            style="Sub.TLabel", wraplength=560
         ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(2, 0))
         conditions_frame.columnconfigure(0, minsize=110)
 
@@ -301,7 +301,7 @@ class FreewordTabMixin:
             preview_top, text="対象番組を確認", command=lambda: run_preview()
         ).pack(side=tk.LEFT)
         preview_status_var = tk.StringVar(value="キーワードと対象局を指定して「対象番組を確認」を押してください")
-        ttk.Label(preview_top, textvariable=preview_status_var, foreground="gray30").pack(
+        ttk.Label(preview_top, textvariable=preview_status_var, style="Sub.TLabel").pack(
             side=tk.LEFT, padx=(10, 0)
         )
 
@@ -321,7 +321,7 @@ class FreewordTabMixin:
         preview_tree.column("title", width=260, anchor=tk.W)
         preview_tree.column("pfm", width=160, anchor=tk.W)
         preview_tree.column("note", width=70, anchor=tk.W)
-        preview_tree.tag_configure("excluded", foreground="gray55")
+        preview_tree.tag_configure("excluded", foreground=self.colors["sub"])
         preview_scroll = ttk.Scrollbar(
             preview_frame, orient=tk.VERTICAL, command=preview_tree.yview
         )

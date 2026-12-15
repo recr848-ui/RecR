@@ -6,6 +6,8 @@ import logging
 from PIL import Image, ImageDraw
 import pystray
 
+from gui.theme import TRAY
+
 logger = logging.getLogger(__name__)
 
 
@@ -29,9 +31,9 @@ class TrayMixin:
         size = 64
         image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         draw = ImageDraw.Draw(image)
-        color = "#c1392b" if self._active_recordings else "#3a6ea5"
+        color = TRAY["recording"] if self._active_recordings else TRAY["idle"]
         draw.ellipse((2, 2, size - 2, size - 2), fill=color)
-        draw.ellipse((size * 0.32, size * 0.32, size * 0.68, size * 0.68), fill="#ffffff")
+        draw.ellipse((size * 0.32, size * 0.32, size * 0.68, size * 0.68), fill=TRAY["hole"])
         return image
 
     def _tray_title(self):

@@ -115,8 +115,7 @@ class WidgetHelpersMixin:
     def _create_time_selectors(self, parent, initial="00:00"):
         """時・分をそれぞれ選択できる読み取り専用コンボボックス2つを1つのFrameにまとめて返す
 
-        ttk.Spinboxはsv_ttkテーマだと矢印ボタンの画像が大きく浮いて見えるため、
-        他のコンボボックスと統一感のある見た目にするためこちらを使う。
+        他のコンボボックスと見た目をそろえるため、ttk.Spinboxではなくこちらを使う。
         読み取り専用のため値は常に妥当で、個別のバリデーションも不要。
 
         Returns:

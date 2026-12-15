@@ -22,7 +22,6 @@ from datetime import datetime, timedelta
 from tkinter import messagebox, ttk
 
 import pytest
-import sv_ttk
 
 from utils.radiko_manager import RadikoManager
 from src.main import RecRApp
@@ -102,9 +101,6 @@ def app(monkeypatch, tmp_path, shared_root):
     # 終了時にTkの後始末で固まる
     monkeypatch.setattr(RecRApp, "_refresh_stale_stations", lambda self: None)
     monkeypatch.setattr(RecRApp, "_start_radiru_index_refresh", lambda self: None)
-    # sv_ttkは同一プロセス内で複数回テーマを読み込むと
-    # 「Theme ... already exists」で落ちるため、テストでは適用自体をスキップする
-    monkeypatch.setattr(sv_ttk, "set_theme", lambda *a, **k: None)
     # quit_app()はTkウィンドウそのものを破棄するが、rootはモジュール内で
     # 使い回すため、実際の破棄はモジュール終了時のshared_rootに任せる
     monkeypatch.setattr(shared_root, "destroy", lambda: None)
@@ -233,14 +229,14 @@ def test_delete_finished_reservations_includes_timefree_downloaded_without_opt_i
 
 
 def test_menu_checkbutton_indicator_is_visible_against_menu_background(app):
-    """ダークテーマ時、メニューのチェック/ラジオ印（selectcolor）が背景色と
-    同化して見えなくならないこと（ライト・ダーク両方で背景と別の色であること）
+    """メニューのチェック/ラジオ印（selectcolor）が背景色と
+    同化して見えなくならないこと（モダン・レトロ両方で背景と別の色であること）
 
     実機で「ダークテーマにするとメニューのチェックがどこについているか分からない」
     という報告があったための回帰テスト。tk.MenuはttkテーマではなくOS既定色に
     依存するため、背景色とselectcolorを明示的に管理している
     """
-    for theme in ("light", "dark"):
+    for theme in ("modern", "retro"):
         app.theme_var.set(theme)
         app._on_theme_changed()
         assert app._menus, "メニューが1つも登録されていない"
@@ -364,15 +360,15 @@ def test_notice_text_colors_track_theme(app):
     """お知らせ欄（tk.Text）もメニューやCanvasと同様、テーマ切り替えで
     背景色が更新されること（同化して読めなくなる回帰を防ぐ）
     """
-    app.theme_var.set("light")
+    app.theme_var.set("modern")
     app._on_theme_changed()
-    light_bg = str(app.notice_text.cget("bg"))
+    modern_bg = str(app.notice_text.cget("bg"))
 
-    app.theme_var.set("dark")
+    app.theme_var.set("retro")
     app._on_theme_changed()
-    dark_bg = str(app.notice_text.cget("bg"))
+    retro_bg = str(app.notice_text.cget("bg"))
 
-    assert light_bg != dark_bg
+    assert modern_bg != retro_bg
 
 
 def test_schedule_font_size_levels_scale_fonts_and_grid_height(app):
@@ -1560,7 +1556,7 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
     monkeypatch.setattr(RadikoManager, "get_stations", lambda self: ["NHK-FM", "TBSラジオ"])
 
     by_variable = [
-        ("theme_var", "dark", "_on_theme_changed"),
+        ("theme_var", "retro", "_on_theme_changed"),
         ("eq_mode_var", "peak", "_on_eq_mode_changed"),
         ("format_var", "mp3", "_on_format_changed"),
         ("bitrate_var", "320", "_on_bitrate_changed"),
@@ -1642,3 +1638,52 @@ def test_reservation_list_is_sorted_by_air_time_by_default(app):
     assert titles() == expected[::-1]
     app._refresh_reservation_list()
     assert titles() == expected[::-1]
+
+
+def test_theme_defaults_to_modern_and_ignores_old_light_dark_setting(app):
+    """旧版の 'theme'（light/dark）が残っていても、新しい版はモダンで始まり、
+    旧版の値は書き換えない（旧版に戻したときに起動できなくならないように）
+    """
+    app.manager.save_settings({'theme': 'dark'})
+    restarted = _restart_app(app)
+    assert restarted.theme_var.get() == "modern"
+
+    restarted.theme_var.set("retro")
+    restarted._on_theme_changed()
+    settings = restarted.manager.load_settings()
+    assert settings['ui_theme'] == "retro"
+    assert settings['theme'] == "dark"
+
+
+def test_theme_switch_recolors_widgets_without_restart(app):
+    """テーマを切り替えると、ttkのスタイルと、ttk以外の部品（番組表・メニュー）が塗り直される"""
+    from tkinter import ttk
+    from gui import theme
+
+    style = ttk.Style(app.root)
+    for name in ("modern", "retro"):
+        app.theme_var.set(name)
+        app._on_theme_changed()
+        expected = theme.colors(name)
+        assert style.lookup("TFrame", "background") == expected["bg"]
+        assert style.lookup("Accent.TButton", "background") == expected["accent"]
+        assert str(app.schedule_canvas.cget("background")) == expected["bg"]
+        assert str(app._menus[0].cget("background")) == expected["panel"]
+        assert app._get_schedule_colors()["reserved_outline"] == expected["accent"]
+
+
+def test_gui_code_has_no_hard_coded_colors():
+    """色は gui/theme.py にだけ書く（画面側に直接書くとテーマ切り替えに追従しない）"""
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    pattern = re.compile(r'["\'](#[0-9a-fA-F]{3,6}|gray\d+|red|blue|white|black)["\']')
+    offenders = []
+    for path in list((repo / "gui").glob("*.py")) + [repo / "src" / "main.py"]:
+        if path.name == "theme.py":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line):
+                offenders.append(f"{path.name}:{number}: {line.strip()}")
+    assert not offenders, "\n".join(offenders)

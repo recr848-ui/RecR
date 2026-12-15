@@ -39,7 +39,7 @@ class ScheduleTabMixin:
         station_combo.bind("<<ComboboxSelected>>", self.on_schedule_station_changed)
         self.schedule_station_combo = station_combo
 
-        self.area_label = ttk.Label(control_frame, text=self._area_label_text(), foreground="gray30")
+        self.area_label = ttk.Label(control_frame, text=self._area_label_text(), style="Sub.TLabel")
         self.area_label.pack(side=tk.LEFT, padx=(15, 0))
 
         ttk.Button(
@@ -134,11 +134,11 @@ class ScheduleTabMixin:
         )
 
         self._tooltip = None
-        self.schedule_title_font = tkfont.Font(family="Yu Gothic UI", size=self.SCHEDULE_BASE_TITLE_SIZE)
+        self.schedule_title_font = tkfont.Font(family=self.colors["font"], size=self.SCHEDULE_BASE_TITLE_SIZE)
         self.schedule_title_link_font = tkfont.Font(
-            family="Yu Gothic UI", size=self.SCHEDULE_BASE_TITLE_SIZE, underline=1
+            family=self.colors["font"], size=self.SCHEDULE_BASE_TITLE_SIZE, underline=1
         )
-        self.schedule_desc_font = tkfont.Font(family="Yu Gothic UI", size=self.SCHEDULE_BASE_DESC_SIZE)
+        self.schedule_desc_font = tkfont.Font(family=self.colors["font"], size=self.SCHEDULE_BASE_DESC_SIZE)
         self._apply_schedule_font_size()
         self._image_cache = {}
         self._wrap_cache = {}
@@ -177,7 +177,7 @@ class ScheduleTabMixin:
 
         original_outline = self.schedule_canvas.itemcget(rect, 'outline')
         original_width = self.schedule_canvas.itemcget(rect, 'width')
-        self.schedule_canvas.itemconfig(rect, outline="#ff2222", width=4)
+        self.schedule_canvas.itemconfig(rect, outline=self._get_schedule_colors()["highlight"], width=4)
         self._highlight_reset_job = self.root.after(
             self.HIGHLIGHT_DURATION_MS,
             lambda: self.schedule_canvas.itemconfig(
@@ -445,12 +445,12 @@ class ScheduleTabMixin:
             canvas.create_line(self.TIME_LABEL_WIDTH, y, grid_width, y, fill=colors['hour_line'])
             canvas.create_text(
                 4, y + 2, text=f"{label_hour:02d}:00",
-                anchor=tk.NW, font=("Yu Gothic UI", self._schedule_hour_label_size),
+                anchor=tk.NW, font=(self.colors["font"], self._schedule_hour_label_size),
                 fill=colors['time_label']
             )
 
         # 日付ヘッダー側に時刻ラベル分の幅を合わせるスペーサー
-        spacer = tk.Frame(self.day_header_frame, width=self.TIME_LABEL_WIDTH)
+        spacer = tk.Frame(self.day_header_frame, width=self.TIME_LABEL_WIDTH, background=colors['bg'])
         spacer.pack(side=tk.LEFT, fill=tk.Y)
         spacer.pack_propagate(False)
 
@@ -466,7 +466,7 @@ class ScheduleTabMixin:
             canvas.create_text(
                 self.TIME_LABEL_WIDTH + 20, 80,
                 text=message, anchor=tk.NW, justify=tk.LEFT,
-                font=("Yu Gothic UI", 10), fill=colors['desc']
+                font=(self.colors["font"], 10), fill=colors['desc']
             )
 
         now = datetime.now()
@@ -492,12 +492,12 @@ class ScheduleTabMixin:
             col_left = self.TIME_LABEL_WIDTH + col * self.DAY_COLUMN_WIDTH
             canvas.create_line(col_left, 0, col_left, grid_height, fill=colors['day_line'])
 
-            header_cell = tk.Frame(self.day_header_frame, width=self.DAY_COLUMN_WIDTH)
+            header_cell = tk.Frame(self.day_header_frame, width=self.DAY_COLUMN_WIDTH, background=colors['bg'])
             header_cell.pack(side=tk.LEFT, fill=tk.Y)
             header_cell.pack_propagate(False)
             ttk.Label(
                 header_cell, text=date_label,
-                font=("Yu Gothic UI", self._schedule_date_header_size, "bold"),
+                font=(self.colors["font"], self._schedule_date_header_size, "bold"),
                 anchor=tk.W, padding=(4, 0)
             ).pack(expand=True, fill=tk.BOTH)
 
@@ -753,14 +753,16 @@ class ScheduleTabMixin:
         self._tooltip.wm_overrideredirect(True)
         self._tooltip.wm_geometry(f"+{event.x_root + 12}+{event.y_root + 12}")
 
+        colors = self._get_schedule_colors()
         frame = tk.Frame(
-            self._tooltip, background="#ffffe0", relief=tk.SOLID, borderwidth=1
+            self._tooltip, background=colors['tooltip_bg'],
+            highlightbackground=colors['tooltip_border'], highlightthickness=1
         )
         frame.pack()
 
         photo = self._get_program_image(program.get('img'))
         if photo:
-            image_label = tk.Label(frame, image=photo, background="#ffffe0")
+            image_label = tk.Label(frame, image=photo, background=colors['tooltip_bg'])
             image_label.image = photo  # ガベージコレクション防止のため参照を保持
             image_label.pack(padx=4, pady=(4, 0))
 
@@ -771,9 +773,10 @@ class ScheduleTabMixin:
         ttk.Label(
             frame,
             text="\n".join(text_lines),
-            background="#ffffe0",
+            background=colors['tooltip_bg'],
+            foreground=colors['title'],
             padding=4,
-            font=("Yu Gothic UI", 9),
+            font=(self.colors["font"], 9),
             wraplength=260,
             justify=tk.LEFT
         ).pack()

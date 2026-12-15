@@ -91,7 +91,7 @@ class ActiveTasksMixin:
             row = ttk.Frame(self.active_recordings_frame)
             row.pack(anchor=tk.E)
             ttk.Label(
-                row, text=text, foreground="#d33", font=("Yu Gothic UI", 9)
+                row, text=text, style="Rec.TLabel"
             ).pack(side=tk.LEFT)
             ttk.Button(
                 row, text="■", width=2,
@@ -103,7 +103,7 @@ class ActiveTasksMixin:
             row.pack(anchor=tk.E)
             label = ttk.Label(
                 row, text=self._format_download_progress_text(entry),
-                foreground="#3a6ea5", font=("Yu Gothic UI", 9)
+                style="Info.TLabel"
             )
             label.pack(side=tk.LEFT)
             self._download_progress_labels[key] = label

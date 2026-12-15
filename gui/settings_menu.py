@@ -8,7 +8,7 @@ import logging
 import os
 import webbrowser
 
-import sv_ttk
+from gui import theme
 
 logger = logging.getLogger(__name__)
 
@@ -27,16 +27,6 @@ class SettingsMenuMixin:
         menubar.add_cascade(label="ファイル", menu=file_menu)
 
         view_menu = tk.Menu(menubar, tearoff=0)
-        view_menu.add_radiobutton(
-            label="ライトテーマ", variable=self.theme_var,
-            value="light", command=self._on_theme_changed
-        )
-        view_menu.add_radiobutton(
-            label="ダークテーマ", variable=self.theme_var,
-            value="dark", command=self._on_theme_changed
-        )
-        view_menu.add_separator()
-
         eq_mode_menu = tk.Menu(view_menu, tearoff=0)
         eq_mode_menu.add_radiobutton(
             label="スペクトラム（マルチバンド）", variable=self.eq_mode_var,
@@ -172,14 +162,22 @@ class SettingsMenuMixin:
         messagebox.showinfo("バージョン情報", f"RecR Ver{self.APP_VERSION}")
 
     def _on_theme_changed(self):
-        """テーマ（ライト/ダーク）切り替え時: sv_ttkのテーマを反映し、Canvas系の配色も更新する"""
-        theme = self.theme_var.get()
-        sv_ttk.set_theme(theme)
-        self.manager.save_settings({'theme': theme})
-        self._apply_canvas_theme()
+        """テーマ（モダン/レトロ）切り替え時: スタイルを反映し、ttk以外の部品も塗り直す"""
+        name = theme.normalize_name(self.theme_var.get())
+        self.theme_var.set(name)
+        # 旧版の 'theme'（light/dark）は残し、別の項目に保存する。旧版に戻しても起動できるように
+        self.manager.save_settings({'ui_theme': name})
+        self._apply_theme()
+        self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
+
+    def _apply_theme(self):
+        """今のテーマを、ttkスタイルと、テーマの管理外の部品（メニュー・キャンバス・テキスト）に反映する"""
+        self.colors = theme.apply(self.root, self.theme_var.get())
+        theme.refresh_combobox_lists(self.root, self.colors)
+        if hasattr(self, 'schedule_canvas'):
+            self._apply_canvas_theme()
         self._apply_menu_theme()
         self._apply_notice_theme()
-        self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
 
     def _apply_canvas_theme(self):
         """ttkテーマの管理外であるtk.Canvasの背景色を、現在のテーマに合わせて更新する"""
@@ -188,27 +186,16 @@ class SettingsMenuMixin:
         self.day_header_frame.configure(background=colors['bg'])
 
     def _get_menu_colors(self):
-        """現在のテーマ（ライト/ダーク）に応じたメニューの配色を返す
+        """現在のテーマに応じたメニューの配色を返す
 
         tk.Menu（ネイティブメニュー）はttkテーマの管理外なので、テーマ切り替え時に
-        自前で配色し直す必要がある。特に selectcolor はチェックボタン/ラジオボタン
-        項目のチェックマーク・丸印そのものの色で、ここを明示しないとダークテーマ時に
-        既定色のままでチェックが見えにくくなる（背景と同化する）ため必ず指定する。
+        自前で配色し直す必要がある。selectcolor はチェックボタン/ラジオボタン項目の
+        印そのものの色で、背景と同化しないよう必ず指定する。
         """
-        if self.theme_var.get() == "dark":
-            return {
-                'bg': '#2b2b2b', 'fg': '#eaeaea',
-                'activebackground': '#3d3d3d', 'activeforeground': '#ffffff',
-                'selectcolor': '#78b3ff',
-            }
-        return {
-            'bg': '#ffffff', 'fg': '#1e1e1e',
-            'activebackground': '#e5e5e5', 'activeforeground': '#000000',
-            'selectcolor': '#1a5fb4',
-        }
+        return theme.menu_colors(self.colors)
 
     def _apply_menu_theme(self):
-        """setup_top_barで作成した全てのtk.Menuに、現在のテーマの配色を反映し直す"""
+        """setup_menuで作成した全てのtk.Menuに、現在のテーマの配色を反映し直す"""
         colors = self._get_menu_colors()
         for menu in getattr(self, '_menus', []):
             menu.configure(**colors)
@@ -241,47 +228,31 @@ class SettingsMenuMixin:
         self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
 
     def _get_schedule_colors(self):
-        """現在のテーマ（ライト/ダーク）に応じた番組表グリッドの配色を返す"""
-        if self.theme_var.get() == "dark":
-            return {
-                'bg': '#2b2b2b',
-                'hour_line': '#3d3d3d',
-                'day_line': '#4a4a4a',
-                'time_label': '#a5a5a5',
-                'future_fill': '#324a61',
-                'future_outline': '#5b8fc2',
-                'past_fill': '#3a3a3a',
-                'past_outline': '#5a5a5a',
-                # タイムフリーモードで、当日中のまだ放送されていない番組用
-                # （斜線ハッチング風に見えるよう、はっきり別系統の色にする）
-                'unavailable_fill': '#4a2f2f',
-                'unavailable_outline': '#8a5a5a',
-                'reserved_outline': '#ff8c3f',
-                # NHK番組のタイムフリー表示時、NHK聴き逃しインデックスに
-                # 登録済み（ダウンロードできる見込みが高い）かどうかの区別用
-                'radiru_available_outline': '#4cc785',
-                'radiru_unavailable_outline': '#7a7a7a',
-                'title': '#eaeaea',
-                'title_link': '#78b3ff',
-                'desc': '#b5b5b5',
-            }
+        """現在のテーマに応じた番組表グリッドの配色を返す"""
+        c = self.colors
         return {
-            'bg': '#ffffff',
-            'hour_line': '#e6e6e6',
-            'day_line': '#cccccc',
-            'time_label': 'gray30',
-            'future_fill': '#eaf3fb',
-            'future_outline': '#7fa8c9',
-            'past_fill': '#d9d9d9',
-            'past_outline': '#aaaaaa',
-            'unavailable_fill': '#f7e6e6',
-            'unavailable_outline': '#c98a8a',
-            'reserved_outline': '#e2690a',
-            'radiru_available_outline': '#2e9e5b',
-            'radiru_unavailable_outline': '#999999',
-            'title': '#222222',
-            'title_link': '#1a5fb4',
-            'desc': '#666666',
+            'bg': c['bg'],
+            'hour_line': c['line'],
+            'day_line': c['line'],
+            'time_label': c['sub'],
+            'future_fill': c['panel'],
+            'future_outline': c['line'],
+            'past_fill': c['past_fill'],
+            'past_outline': c['past_outline'],
+            # タイムフリーモードで、当日中のまだ放送されていない番組用
+            'unavailable_fill': c['unaired_fill'],
+            'unavailable_outline': c['unaired_outline'],
+            'reserved_outline': c['accent'],
+            # NHK番組のタイムフリー表示時、NHK聴き逃しインデックスに
+            # 登録済み（ダウンロードできる見込みが高い）かどうかの区別用
+            'radiru_available_outline': c['radiru_outline'],
+            'radiru_unavailable_outline': c['past_outline'],
+            'title': c['fg'],
+            'title_link': c['link'],
+            'desc': c['sub'],
+            'highlight': c['rec'],
+            'tooltip_bg': c['panel'],
+            'tooltip_border': c['line'],
         }
 
     def _open_output_folder(self):

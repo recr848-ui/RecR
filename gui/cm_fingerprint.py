@@ -177,9 +177,9 @@ class CmFingerprintMixin:
         ).pack(anchor=tk.W, pady=(8, 0))
 
         status_var = tk.StringVar()
-        ttk.Label(frame, textvariable=status_var, foreground="#3a6ea5").pack(anchor=tk.W, pady=(12, 0))
+        ttk.Label(frame, textvariable=status_var, style="Info.TLabel").pack(anchor=tk.W, pady=(12, 0))
         chapter_status_var = tk.StringVar()
-        ttk.Label(frame, textvariable=chapter_status_var, foreground="#3a6ea5").pack(anchor=tk.W)
+        ttk.Label(frame, textvariable=chapter_status_var, style="Info.TLabel").pack(anchor=tk.W)
 
         def refresh_status():
             if not dialog.winfo_exists():

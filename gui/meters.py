@@ -3,16 +3,18 @@
 import tkinter as tk
 import math
 
+from gui.theme import METER
+
 
 class MetersMixin:
     def _eq_segment_color(self, seg_index):
         # 上段ほど赤、中段は黄、下段は緑（ハードウェアVUメーター風の3色配色）
         ratio = (seg_index + 1) / self.EQ_NUM_SEGMENTS
         if ratio > 0.85:
-            return "#ff4d4d"
+            return METER["led_high"]
         if ratio > 0.6:
-            return "#f5c542"
-        return "#3fdd6a"
+            return METER["led_mid"]
+        return METER["led_low"]
 
     def _rebuild_eq_meter(self):
         """イコライザー表示モード（スペクトラム/ピークメーター）に応じてCanvasの中身を作り直す"""
@@ -51,7 +53,7 @@ class MetersMixin:
             self._eq_segments.append(band_segments)
 
             peak_rect = self.eq_canvas.create_rectangle(
-                x0, self.EQ_HEIGHT, x1, self.EQ_HEIGHT, fill="#ffffff", outline=""
+                x0, self.EQ_HEIGHT, x1, self.EQ_HEIGHT, fill=METER["led_peak"], outline=""
             )
             self._eq_peak_rects.append(peak_rect)
 
@@ -101,19 +103,19 @@ class MetersMixin:
             # メーター面（乳白色の角窓。ラックスマン等のアンプに見られる意匠）
             self.eq_canvas.create_rectangle(
                 rect_x0, rect_y0, rect_x1, rect_y1,
-                fill="#f2ead9", outline="#1a1a1a", width=1
+                fill=METER["face"], outline=METER["frame"], width=1
             )
             # スケール弧（針の可動域と完全に一致させ左右対称にする）
             self.eq_canvas.create_arc(
                 *bbox, start=scale_start, extent=scale_extent,
-                style=tk.ARC, outline="#4a4a4a", width=1
+                style=tk.ARC, outline=METER["scale"], width=1
             )
             # レッドゾーン（レベル0.85〜1.0を縁取りで示す）
             red_start = self._analog_tk_angle(1.0)
             red_extent = self._analog_tk_angle(0.85) - red_start
             self.eq_canvas.create_arc(
                 *bbox, start=red_start, extent=red_extent, style=tk.ARC,
-                outline="#c1392b", width=3
+                outline=METER["red_zone"], width=3
             )
             # 目盛り
             for tick_level in (0.0, 0.25, 0.5, 0.75, 1.0):
@@ -122,16 +124,16 @@ class MetersMixin:
                 y0 = pivot_y - (radius - 6) * math.sin(tick_angle)
                 x1 = pivot_x + radius * math.cos(tick_angle)
                 y1 = pivot_y - radius * math.sin(tick_angle)
-                self.eq_canvas.create_line(x0, y0, x1, y1, fill="#4a4a4a", width=1)
+                self.eq_canvas.create_line(x0, y0, x1, y1, fill=METER["scale"], width=1)
 
             # "VU" ロゴ風の文字とチャンネルラベル
             self.eq_canvas.create_text(
                 pivot_x, rect_y0 + 9, text="VU",
-                font=("Times New Roman", 8, "bold"), fill="#1a1a1a"
+                font=(METER["logo_font"], 8, "bold"), fill=METER["logo"]
             )
             self.eq_canvas.create_text(
                 rect_x0 + 8, rect_y1 - 7, text=label,
-                font=("Yu Gothic UI", 7, "bold"), fill="#4a4a4a"
+                font=(self.colors["font"], 7, "bold"), fill=METER["scale"]
             )
 
             # 針（初期位置は0レベル）
@@ -139,11 +141,11 @@ class MetersMixin:
             tip_x = pivot_x + radius * math.cos(tick_angle)
             tip_y = pivot_y - radius * math.sin(tick_angle)
             needle = self.eq_canvas.create_line(
-                pivot_x, pivot_y, tip_x, tip_y, fill="#a02020", width=2
+                pivot_x, pivot_y, tip_x, tip_y, fill=METER["needle"], width=2
             )
             self.eq_canvas.create_oval(
                 pivot_x - 3, pivot_y - 3, pivot_x + 3, pivot_y + 3,
-                fill="#1a1a1a", outline=""
+                fill=METER["frame"], outline=""
             )
 
             self._eq_needles.append(needle)

@@ -33,7 +33,7 @@ class FilesTabMixin:
             control_frame, text="CMチャプターを付ける", command=self._add_cm_chapters_to_files
         ).pack(side=tk.LEFT, padx=5)
 
-        self.files_dir_label = ttk.Label(parent, foreground="gray30", padding=(10, 0))
+        self.files_dir_label = ttk.Label(parent, style="Sub.TLabel", padding=(10, 0))
         self.files_dir_label.pack(fill=tk.X)
 
         list_frame = ttk.Frame(parent, padding=10)

@@ -23,7 +23,7 @@ class NoticePanelMixin:
         header = ttk.Frame(notice_frame)
         header.pack(fill=tk.X)
         self.notice_status_var = tk.StringVar(value="")
-        ttk.Label(header, textvariable=self.notice_status_var, font=("Yu Gothic UI", 8)).pack(
+        ttk.Label(header, textvariable=self.notice_status_var, style="Small.TLabel").pack(
             side=tk.LEFT
         )
         ttk.Button(header, text="更新", width=6, command=self._refresh_notice).pack(side=tk.RIGHT)
@@ -34,7 +34,7 @@ class NoticePanelMixin:
         scrollbar = ttk.Scrollbar(text_container, orient=tk.VERTICAL)
         self.notice_text = tk.Text(
             text_container, wrap=tk.WORD, state=tk.DISABLED, relief=tk.FLAT,
-            padx=8, pady=8, font=("Yu Gothic UI", 10),
+            padx=8, pady=8, font=(self.colors["font"], 10),
             yscrollcommand=scrollbar.set, borderwidth=0, highlightthickness=0
         )
         scrollbar.config(command=self.notice_text.yview)
@@ -45,13 +45,16 @@ class NoticePanelMixin:
         self._set_notice_text("読み込み中…")
 
     def _get_notice_colors(self):
-        """現在のテーマ（ライト/ダーク）に応じたお知らせ欄（tk.Text）の配色を返す
+        """現在のテーマに応じたお知らせ欄（tk.Text）の配色を返す
 
         tk.Textもtk.Menu/tk.Canvasと同様にttkテーマの管理外のため、テーマ切り替え時に
         自前で配色し直す必要がある
         """
-        schedule_colors = self._get_schedule_colors()
-        return {'bg': schedule_colors['bg'], 'fg': schedule_colors['title']}
+        return {
+            'background': self.colors['panel'], 'foreground': self.colors['fg'],
+            'insertbackground': self.colors['fg'], 'selectbackground': self.colors['sel'],
+            'selectforeground': self.colors['fg'],
+        }
 
     def _apply_notice_theme(self):
         """お知らせ欄（tk.Text）に、現在のテーマの配色を反映し直す"""

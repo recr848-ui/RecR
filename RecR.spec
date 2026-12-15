@@ -1,12 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from PyInstaller.utils.hooks import collect_data_files
-
 a = Analysis(
     ['src/main.py'],
     pathex=['.'],
     binaries=[],
-    datas=collect_data_files('sv_ttk'),
+    datas=[],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

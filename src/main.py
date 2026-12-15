@@ -16,8 +16,6 @@ import sys
 import threading
 import time
 
-import sv_ttk
-
 # 親ディレクトリをパスに追加してインポート
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -27,6 +25,7 @@ from utils.cm_fingerprint import FingerprintCollector
 from utils.paths import get_base_dir
 from utils.radiko_manager import RadikoManager
 from utils.radiru_manager import RadiruManager
+from gui import theme
 from gui.tray import TrayMixin
 from gui.meters import MetersMixin
 from gui.settings_menu import SettingsMenuMixin
@@ -137,8 +136,9 @@ class RecRApp(
         settings = self.manager.load_settings()
         self._restore_output_dir(settings)
 
-        self.theme_var = tk.StringVar(value=settings.get('theme', 'light'))
-        sv_ttk.set_theme(self.theme_var.get())
+        # 旧版の 'theme'（light/dark）は使わず、新しい 'ui_theme' だけを見る（無ければモダン）
+        self.theme_var = tk.StringVar(value=theme.normalize_name(settings.get('ui_theme')))
+        self.colors = theme.apply(self.root, self.theme_var.get())
         self._current_programs = []
 
         self.eq_mode_var = tk.StringVar(value=settings.get('eq_mode', 'spectrum'))
@@ -280,9 +280,18 @@ class RecRApp(
         top_bar = ttk.Frame(parent, padding=(10, 8))
         top_bar.pack(side=tk.TOP, fill=tk.X)
 
+        # テーマ（モダン/レトロ）の切り替え。選んだほうが塗られる2つのボタン
+        theme_switch = ttk.Frame(top_bar)
+        theme_switch.pack(side=tk.RIGHT, anchor=tk.N)
+        for value, label in theme.THEME_NAMES.items():
+            ttk.Radiobutton(
+                theme_switch, text=label, value=value, variable=self.theme_var,
+                style="Segment.Toolbutton", command=self._on_theme_changed, width=6
+            ).pack(side=tk.LEFT)
+
         # 現在進行中の録音（手動・予約を問わず）を右端に一覧表示するパネル
         self.active_recordings_frame = ttk.Frame(top_bar)
-        self.active_recordings_frame.pack(side=tk.RIGHT, anchor=tk.N, padx=(10, 0))
+        self.active_recordings_frame.pack(side=tk.RIGHT, anchor=tk.N, padx=(10, 10))
 
         ttk.Label(top_bar, text="ステーション：").pack(side=tk.LEFT)
         top_bar_station_combo = ttk.Combobox(
@@ -319,14 +328,14 @@ class RecRApp(
         self.EQ_PEAK_HOLD_HEIGHT = 2
         self._eq_segment_gap = 1
         self._eq_band_gap = 3
-        self._eq_off_color = "#262626"
+        self._eq_off_color = theme.METER['led_off']
 
         # 筐体風の黒縁でCanvasを囲み、機材然とした見た目にする
-        eq_bezel = tk.Frame(top_bar, background="#000000", padx=3, pady=3)
+        eq_bezel = tk.Frame(top_bar, background=theme.METER['bezel'], padx=3, pady=3)
         eq_bezel.pack(side=tk.LEFT, padx=(15, 0))
         self.eq_canvas = tk.Canvas(
             eq_bezel, width=self.EQ_WIDTH, height=self.EQ_HEIGHT,
-            background="#141414", highlightthickness=0
+            background=theme.METER['led_bg'], highlightthickness=0
         )
         self.eq_canvas.pack()
 

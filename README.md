@@ -1,6 +1,6 @@
 # RecR - Radiko Recording Application
 
-RecR は radiko.jp のラジオ放送を Windows で録音するデスクトップアプリです。番組表から選ぶだけで、録音・予約・タイムフリー取得ができます。tkinter（sv-ttk）製の GUI アプリです。
+RecR は radiko.jp のラジオ放送を Windows で録音するデスクトップアプリです。番組表から選ぶだけで、録音・予約・タイムフリー取得ができます。tkinter 製の GUI アプリです。
 
 ## 機能
 
@@ -101,7 +101,6 @@ RecR/
 - **sounddevice**: ライブ再生・音声デバイス出力
 - **numpy**: 音声データ処理、イコライザー表示、CMの判定
 - **Pillow**: 番組表サムネイル画像の表示
-- **sv-ttk**: モダンなライト/ダークテーマ
 - **mutagen**: 録音ファイルのタグ（局名・番組名など）の読み書き
 - **pystray**: システムトレイへの常駐
 

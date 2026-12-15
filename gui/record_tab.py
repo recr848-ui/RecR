@@ -23,15 +23,14 @@ class RecordTabMixin:
         title_label = ttk.Label(
             left_frame,
             text="RecR - ラジコ録音アプリ",
-            font=("Yu Gothic UI", 16, "bold")
+            style="Title.TLabel"
         )
         title_label.pack(pady=10)
 
         # 説明
         instructions = ttk.Label(
             left_frame,
-            text="ステーションを選択して録音設定をしてください",
-            font=("Yu Gothic UI", 10)
+            text="ステーションを選択して録音設定をしてください"
         )
         instructions.pack(pady=5)
 
@@ -116,7 +115,7 @@ class RecordTabMixin:
         self.rec_indicator_var = tk.StringVar(value="")
         self.rec_indicator_label = ttk.Label(
             left_frame, textvariable=self.rec_indicator_var,
-            foreground="red", font=("Yu Gothic UI", 12, "bold")
+            style="Indicator.TLabel"
         )
         self.rec_indicator_label.pack(pady=(0, 10))
         self._rec_blink_job = None
