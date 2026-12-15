@@ -154,6 +154,53 @@ def _use_check_images(root, style, name, c):
     ])
 
 
+def _apply_frame_styles(style, c, body, head):
+    """上部バー・録音中の帯・タブ・ステータス行・録音メニューの見た目"""
+    size = BASE_FONT_SIZE
+    # 上部バー（レトロでは暗い色）
+    style.configure("Bar.TFrame", background=c["bar_bg"])
+    style.configure("Logo.TLabel", background=c["bar_bg"], foreground=c["bar_fg"],
+                    font=(head, size + 8, "bold"))
+    style.configure("Rec.TButton", foreground=c["rec"], font=(body, size, "bold"))
+    style.map("Rec.TButton", foreground=[("disabled", c["sub"])])
+    style.configure("Drop.TButton", padding=(6, 4), font=(body, size - 2))
+    # 録音中・取得中の帯（進行中だけ出す）
+    style.configure("Strip.TFrame", background=c["sel"])
+    style.configure("Strip.TLabel", background=c["sel"], foreground=c["fg"])
+    style.configure("StripRec.TLabel", background=c["sel"], foreground=c["rec"], font=(body, size, "bold"))
+    style.configure("StripInfo.TLabel", background=c["sel"], foreground=c["fg"], font=(body, size, "bold"))
+    style.configure("Strip.TButton", padding=(6, 1))
+    style.configure(
+        "Strip.Horizontal.TProgressbar", background=c["accent"], troughcolor=c["panel"],
+        bordercolor=c["line"], lightcolor=c["accent"], darkcolor=c["accent"], thickness=6,
+    )
+    # タブ。ttkのタブは見本の形（文字＋下線）にできないので、自前のタブ列を使い、
+    # Notebook のタブは隠す
+    style.layout("Hidden.TNotebook.Tab", [])
+    style.configure("Hidden.TNotebook", background=c["bg"], borderwidth=0, bordercolor=c["bg"],
+                    lightcolor=c["bg"], darkcolor=c["bg"], tabmargins=0)
+    style.configure("TabBar.TFrame", background=c["panel"])
+    style.configure("Tab.TLabel", background=c["panel"], foreground=c["sub"], padding=(18, 10, 18, 7),
+                    font=(head, size + 1, "bold"))
+    style.configure("TabOn.TLabel", background=c["panel"], foreground=c["accent"], padding=(18, 10, 18, 7),
+                    font=(head, size + 1, "bold"))
+    style.configure("TabLine.TFrame", background=c["panel"])
+    style.configure("TabLineOn.TFrame", background=c["accent"])
+    style.configure("TabBadge.TLabel", background=c["panel"], foreground=c["rec"],
+                    font=(body, size - 2, "bold"))
+    # ステータス行
+    style.configure("Status.TFrame", background=c["bg"])
+    style.configure("Status.TLabel", background=c["bg"], foreground=c["sub"], font=(body, size - 1))
+    # 録音メニュー（パネル色の上に置く部品）
+    style.configure("Popup.TFrame", background=c["panel"])
+    style.configure("Popup.TLabel", background=c["panel"], foreground=c["fg"])
+    style.configure("PopupSub.TLabel", background=c["panel"], foreground=c["sub"], font=(body, size - 1))
+    style.configure("Popup.TRadiobutton", background=c["panel"])
+    style.map("Popup.TRadiobutton", background=[("active", c["panel"])])
+    style.configure("Chip.TButton", padding=(8, 2))
+    style.configure("Wide.Accent.TButton", padding=(10, 8))
+
+
 def apply(root, name):
     """テーマをttkスタイルと既定フォントに反映する。戻り値はそのテーマの色"""
     c = colors(name)
@@ -309,6 +356,8 @@ def apply(root, name):
         lightcolor=c["accent"], darkcolor=c["accent"],
     )
     style.configure("TSeparator", background=c["line"])
+
+    _apply_frame_styles(style, c, body, head)
 
     # Comboboxの開いたときの一覧（tkのListbox）。これから作るものは option で、
     # 作成済みのものは呼び出し側が refresh_combobox_lists で塗り直す

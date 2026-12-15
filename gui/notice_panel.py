@@ -1,4 +1,4 @@
-"""「録音」タブ右側のお知らせ欄（GitHub上のNOTICE.mdを表示）"""
+"""「お知らせ」タブ（GitHub上のNOTICE.mdを表示）"""
 
 import tkinter as tk
 from tkinter import ttk
@@ -12,13 +12,13 @@ logger = logging.getLogger(__name__)
 
 class NoticePanelMixin:
     def _setup_notice_panel(self, parent):
-        """「録音」タブ右側のお知らせ欄をセットアップ
+        """「お知らせ」タブをセットアップ
 
         GitHub上のNOTICE.md（NOTICE_URL）を取得し、テキストとしてそのまま表示する。
         本物のHTML/Markdownレンダリングは行わない（tk.Textによるプレーンテキスト表示）。
         """
-        notice_frame = ttk.LabelFrame(parent, text="お知らせ", padding=10)
-        notice_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 10), pady=10)
+        notice_frame = ttk.Frame(parent, padding=(16, 12))
+        notice_frame.pack(fill=tk.BOTH, expand=True)
 
         header = ttk.Frame(notice_frame)
         header.pack(fill=tk.X)

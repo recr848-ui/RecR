@@ -53,7 +53,6 @@ def _cancel_periodic_jobs(recr_app):
         "_radiru_refresh_check_job",
         "_eq_update_job",
         "_recording_watch_job",
-        "_rec_blink_job",
         "_area_check_job",
         "_disk_check_job",
     ):
@@ -1229,7 +1228,7 @@ def _add_due_tokyo_reservation(app):
 
 
 def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
-    app.recording_station_var.set("TBS")
+    app.schedule_station_var.set("TBS")
     app.search_station_vars["NHK-FM"].set(False)
     _move_to_fukuoka(app, monkeypatch)
 
@@ -1238,8 +1237,7 @@ def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
 
     stations = list(FUKUOKA_STATIONS)
     assert "福岡県（JP40）" in app.area_label.cget("text")
-    for combo in (app.top_bar_station_combo, app.recording_station_combo, app.schedule_station_combo):
-        assert list(combo.cget("values")) == stations
+    assert list(app.station_combo.cget("values")) == stations
     assert list(app.search_station_vars) == stations
     # 前からある局はチェック状態を引き継ぐ
     assert app.search_station_vars["NHK-FM"].get() is False
@@ -1247,7 +1245,7 @@ def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
     menu = app.default_station_menu
     assert [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)] == stations
     # 新しいエリアに無い局を選んでいたら、新しいエリアの局に切り替わる
-    assert app.recording_station_var.get() == "NHK-FM"
+    assert app.schedule_station_var.get() == "NHK-FM"
 
 
 def test_reservation_start_stops_retrying_when_area_changed(app, monkeypatch):
@@ -1557,7 +1555,7 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
 
     by_variable = [
         ("theme_var", "retro", "_on_theme_changed"),
-        ("eq_mode_var", "peak", "_on_eq_mode_changed"),
+        ("eq_mode_var", "spectrum", "_on_eq_mode_changed"),
         ("format_var", "mp3", "_on_format_changed"),
         ("bitrate_var", "320", "_on_bitrate_changed"),
         ("filename_pattern_var", "title_date", "_on_filename_pattern_changed"),
@@ -1687,3 +1685,103 @@ def test_gui_code_has_no_hard_coded_colors():
             if pattern.search(line):
                 offenders.append(f"{path.name}:{number}: {line.strip()}")
     assert not offenders, "\n".join(offenders)
+
+
+def test_tabs_are_the_five_new_ones_and_start_on_the_program_guide(app):
+    labels = [app.notebook.tab(i, "text") for i in range(app.notebook.index("end"))]
+    assert labels == ["番組表", "予約", "キーワード", "録音ファイル", "お知らせ"]
+    assert app.notebook.select() == str(app._tab_frames["schedule"])
+    app.select_tab("notice")
+    assert app.notebook.select() == str(app._tab_frames["notice"])
+    assert str(app._tab_widgets["notice"][0].cget("style")) == "TabOn.TLabel"
+    assert str(app._tab_widgets["schedule"][0].cget("style")) == "Tab.TLabel"
+
+
+def test_record_button_shows_duration_and_rejects_bad_input(app, monkeypatch):
+    app.duration_var.set("90")
+    assert app.record_button.cget("text") == "● 録音 90分"
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **k: errors.append(a))
+    for bad in ("0", "361", "abc"):
+        app.duration_var.set(bad)
+        assert app.record_button.cget("text") == "● 録音"
+        app.start_recording()
+    assert len(errors) == 3
+
+
+def test_playback_keeps_its_station_when_the_selector_changes(app, monkeypatch):
+    stations = app.manager.get_stations()
+    if len(stations) < 2:
+        pytest.skip("局が2つ以上必要")
+    played = []
+    monkeypatch.setattr(app.manager, "play_live", lambda st: played.append(st) or True)
+    monkeypatch.setattr(app.manager, "is_playing", lambda: True)
+    monkeypatch.setattr(app.manager, "stop_playback", lambda: None)
+    monkeypatch.setattr(app, "on_schedule_station_changed", lambda *a: None)
+    app.schedule_station_var.set(stations[0])
+    app._toggle_playback()
+    assert app.play_button.cget("text") == "■ 停止"
+    app.schedule_station_var.set(stations[1])
+    assert app._playing_station == stations[0]
+    assert app.playing_label.cget("text") == f"再生中: {stations[0]}"
+    app._toggle_playback()
+    assert app.play_button.cget("text") == "▶ 再生"
+    assert app.playing_label.cget("text") == ""
+    assert played == [stations[0]]
+
+
+def test_manual_recording_turns_record_button_into_stop(app, monkeypatch):
+    station = app.schedule_station_var.get()
+    active = {"on": False}
+
+    def fake_start(st, minutes, **kwargs):
+        active["on"] = True
+        return True, "dummy.aac"
+
+    monkeypatch.setattr(app.manager, "start_recording", fake_start)
+    monkeypatch.setattr(app.manager, "is_recording_active", lambda st, **k: active["on"])
+    monkeypatch.setattr(app.manager, "stop_recording", lambda st: active.update(on=False))
+    app.duration_var.set("30")
+    app._toggle_recording()
+    assert app._manual_recording_station == station
+    assert app.record_button.cget("text") == "■ 停止"
+    assert app.active_strip.winfo_manager() == "pack"
+    app._toggle_recording()
+    assert app._manual_recording_station is None
+    assert app.record_button.cget("text") == "● 録音 30分"
+    assert app.active_strip.winfo_manager() == ""
+
+
+def test_download_strip_shows_progress_and_hides_when_done(app):
+    app._register_active_download("TBS|20261215100000", "TBS", "20261215100000", "番組")
+    assert app.active_strip.winfo_manager() == "pack"
+    app._update_active_download_progress("TBS|20261215100000", 21, 50)
+    label, bar = app._download_progress_labels["TBS|20261215100000"]
+    assert "42%" in label.cget("text")
+    assert float(bar.cget("value")) == 42
+    app._unregister_active_download("TBS|20261215100000")
+    assert app.active_strip.winfo_manager() == ""
+
+
+def test_record_menu_sets_duration_and_enables_bitrate_only_for_mp3(app):
+    app._open_record_menu()
+    try:
+        assert app._record_menu is not None
+        app.format_var.set("aac")
+        app._on_format_changed()
+        assert str(app.bitrate_combo.cget("state")) == "disabled"
+        app.format_var.set("mp3")
+        app._on_format_changed()
+        assert str(app.bitrate_combo.cget("state")) == "readonly"
+        app.duration_var.set("120")
+        assert app.record_button.cget("text") == "● 録音 120分"
+    finally:
+        app._close_record_menu()
+    assert app._record_menu is None
+
+
+def test_meter_defaults_to_vu_but_keeps_a_saved_choice(app):
+    assert app.eq_mode_var.get() == "peak"
+    app.eq_mode_var.set("spectrum")
+    app._on_eq_mode_changed()
+    assert _restart_app(app).eq_mode_var.get() == "spectrum"

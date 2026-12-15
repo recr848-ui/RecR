@@ -5,7 +5,7 @@ radiko.jp の放送を Windows で録音するデスクトップアプリケー�
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox
 from datetime import datetime
 import ctypes
 import faulthandler
@@ -27,6 +27,7 @@ from utils.radiko_manager import RadikoManager
 from utils.radiru_manager import RadiruManager
 from gui import theme
 from gui.tray import TrayMixin
+from gui.top_bar import TopBarMixin
 from gui.meters import MetersMixin
 from gui.settings_menu import SettingsMenuMixin
 from gui.widgets import WidgetHelpersMixin
@@ -52,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 class RecRApp(
+    TopBarMixin,
     TrayMixin,
     MetersMixin,
     SettingsMenuMixin,
@@ -141,7 +143,8 @@ class RecRApp(
         self.colors = theme.apply(self.root, self.theme_var.get())
         self._current_programs = []
 
-        self.eq_mode_var = tk.StringVar(value=settings.get('eq_mode', 'spectrum'))
+        # 初期設定はVUメーター。自分でスペクトラムを選んで保存した人はそのまま
+        self.eq_mode_var = tk.StringVar(value=settings.get('eq_mode', 'peak'))
         self.prevent_sleep_var = tk.BooleanVar(value=settings.get('prevent_sleep', True))
         self.filename_pattern_var = tk.StringVar(
             value=settings.get('recording_filename_pattern', self.manager.DEFAULT_FILENAME_PATTERN)
@@ -153,11 +156,8 @@ class RecRApp(
         else:
             default_station = "NHK-FM" if "NHK-FM" in stations else (stations[0] if stations else "")
         self.default_station_var = tk.StringVar(value=default_station)
-        # 「再生中」「録音タブでの手動録音対象」「番組表タブで閲覧中」は、それぞれ別の局を
-        # 同時に扱えるよう独立した変数にする（連動させると、何を聞いていて何を録音していて
-        # 何の番組表を見ているか分からなくなるため）
-        self.playback_station_var = tk.StringVar(value=default_station)
-        self.recording_station_var = tk.StringVar(value=default_station)
+        # 局は上部バーの1か所で選ぶ（番組表・再生・録音で共通）。再生中・録音中に変えても、
+        # 音声と録音は始めたときの局のまま続く（_playing_station / _manual_recording_station）
         self.schedule_station_var = tk.StringVar(value=default_station)
         self.schedule_mode_var = tk.StringVar(value='upcoming')
         self.schedule_font_size_var = tk.StringVar(
@@ -205,10 +205,10 @@ class RecRApp(
         self._radiru_refresh_check_job = None
         self._radiru_refresh_in_progress = False
         # 局名 -> {'title', 'start_dt', 'end_dt'}。手動・予約を問わず、現在進行中の
-        # 全ての録音を右上のパネルに表示するための情報
+        # 全ての録音を「録音中の帯」に表示するための情報
         self._active_recordings = {}
         # "局名|ft" -> {'station', 'title', 'done', 'total'}。進行中のタイムフリー
-        # ダウンロードを右上のパネルに進捗付きで表示するための情報
+        # ダウンロードを「録音中の帯」に進捗付きで表示するための情報
         self._active_downloads = {}
         # ダウンロードの進捗ラベルを、パネル全体を再構築せず直接書き換えるための参照
         self._download_progress_labels = {}
@@ -247,100 +247,6 @@ class RecRApp(
         # 起動直後は番組表の自動更新などと重ならないよう少し待ってから始める
         self._missed_recovery_job = self.root.after(60 * 1000, self._schedule_missed_reservation_recovery)
         self._refresh_notice()
-
-    def setup_ui(self):
-        """ユーザーインターフェースをセットアップ"""
-        self.setup_top_bar(self.root)
-
-        notebook = ttk.Notebook(self.root)
-        notebook.pack(fill=tk.BOTH, expand=True)
-
-        record_tab = ttk.Frame(notebook)
-        schedule_tab = ttk.Frame(notebook)
-        reservation_tab = ttk.Frame(notebook)
-        freeword_tab = ttk.Frame(notebook)
-        files_tab = ttk.Frame(notebook)
-        notebook.add(record_tab, text="録音")
-        notebook.add(schedule_tab, text="番組表")
-        notebook.add(reservation_tab, text="予約録音")
-        notebook.add(freeword_tab, text="フリーワード")
-        notebook.add(files_tab, text="保存先フォルダ")
-
-        self.setup_record_tab(record_tab)
-        self.setup_schedule_tab(schedule_tab)
-        self.setup_reservation_tab(reservation_tab)
-        self.setup_freeword_tab(freeword_tab)
-        self.setup_files_tab(files_tab)
-        self.setup_menu()
-
-    def setup_top_bar(self, parent):
-        """タブ切り替えに関わらず常に表示される上部バー
-        （ステーション選択・ライブ再生の開始/停止・イコライザー）をセットアップ
-        """
-        top_bar = ttk.Frame(parent, padding=(10, 8))
-        top_bar.pack(side=tk.TOP, fill=tk.X)
-
-        # テーマ（モダン/レトロ）の切り替え。選んだほうが塗られる2つのボタン
-        theme_switch = ttk.Frame(top_bar)
-        theme_switch.pack(side=tk.RIGHT, anchor=tk.N)
-        for value, label in theme.THEME_NAMES.items():
-            ttk.Radiobutton(
-                theme_switch, text=label, value=value, variable=self.theme_var,
-                style="Segment.Toolbutton", command=self._on_theme_changed, width=6
-            ).pack(side=tk.LEFT)
-
-        # 現在進行中の録音（手動・予約を問わず）を右端に一覧表示するパネル
-        self.active_recordings_frame = ttk.Frame(top_bar)
-        self.active_recordings_frame.pack(side=tk.RIGHT, anchor=tk.N, padx=(10, 10))
-
-        ttk.Label(top_bar, text="ステーション：").pack(side=tk.LEFT)
-        top_bar_station_combo = ttk.Combobox(
-            top_bar,
-            textvariable=self.playback_station_var,
-            values=self.manager.get_stations(),
-            state="readonly",
-            width=14
-        )
-        top_bar_station_combo.pack(side=tk.LEFT, padx=(5, 15))
-        self.top_bar_station_combo = top_bar_station_combo
-
-        self.play_button = ttk.Button(
-            top_bar,
-            text="▶ 再生",
-            command=self.start_playback
-        )
-        self.play_button.pack(side=tk.LEFT, padx=5)
-
-        self.play_stop_button = ttk.Button(
-            top_bar,
-            text="■ 再生停止",
-            command=self.stop_playback,
-            state=tk.DISABLED
-        )
-        self.play_stop_button.pack(side=tk.LEFT, padx=5)
-
-        # グラフィックイコライザー（LEDセグメント＋ピークホールド付きのVUメーター風表示）
-        # 「マルチバンド（スペクトラム）」「ピークメーター（全体音量を1本で表示）」を
-        # 設定＞イコライザー表示 から切り替え可能（_rebuild_eq_meterが実体を作り直す）
-        self.EQ_WIDTH = 200
-        self.EQ_HEIGHT = 40
-        self.EQ_NUM_SEGMENTS = 10
-        self.EQ_PEAK_HOLD_HEIGHT = 2
-        self._eq_segment_gap = 1
-        self._eq_band_gap = 3
-        self._eq_off_color = theme.METER['led_off']
-
-        # 筐体風の黒縁でCanvasを囲み、機材然とした見た目にする
-        eq_bezel = tk.Frame(top_bar, background=theme.METER['bezel'], padx=3, pady=3)
-        eq_bezel.pack(side=tk.LEFT, padx=(15, 0))
-        self.eq_canvas = tk.Canvas(
-            eq_bezel, width=self.EQ_WIDTH, height=self.EQ_HEIGHT,
-            background=theme.METER['led_bg'], highlightthickness=0
-        )
-        self.eq_canvas.pack()
-
-        self._eq_update_job = None
-        self._rebuild_eq_meter()
 
 
 _ERROR_ALREADY_EXISTS = 183

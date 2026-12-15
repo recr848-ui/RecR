@@ -1,4 +1,4 @@
-"""上部バーのレベルメーター（スペクトラム/アナログ）と録音中表示の点滅"""
+"""上部バーのレベルメーター（スペクトラム/アナログ）"""
 
 import tkinter as tk
 import math
@@ -19,6 +19,13 @@ class MetersMixin:
     def _rebuild_eq_meter(self):
         """イコライザー表示モード（スペクトラム/ピークメーター）に応じてCanvasの中身を作り直す"""
         self.eq_canvas.delete("all")
+        # VUメーターは筐体の黒縁を付けず、上部バーの地に直接置く（見本どおり）
+        if self.eq_mode_var.get() == "peak":
+            self.eq_bezel.configure(background=self.colors['bar_bg'], padx=0, pady=0)
+            self.eq_canvas.configure(background=self.colors['bar_bg'])
+        else:
+            self.eq_bezel.configure(background=METER['bezel'], padx=3, pady=3)
+            self.eq_canvas.configure(background=METER['led_bg'])
         if self.eq_mode_var.get() == "peak":
             self._build_analog_peak_meter()
         else:
@@ -171,8 +178,7 @@ class MetersMixin:
     def _schedule_eq_update(self):
         """再生中、グラフィックイコライザーを一定間隔で再描画する
 
-        録音時はデコードが実時間より速く進み更新が間欠的になるため使わない
-        （録音中は代わりに「● REC」の点滅表示を使う。_schedule_recording_watch参照）。
+        録音時はデコードが実時間より速く進み更新が間欠的になるため使わない。
         """
         self._update_eq()
         if self.manager.is_playing():
@@ -180,25 +186,8 @@ class MetersMixin:
         else:
             # エラー等でバックグラウンド再生が止まっていたらUIも再生停止状態に戻す
             self._eq_update_job = None
-            if str(self.play_stop_button['state']) == tk.NORMAL:
+            if self._playing_station is not None:
                 self.stop_playback()
-
-    def _start_rec_blink(self):
-        """「● REC」インジケーターの点滅を開始する"""
-        self._rec_blink_visible = True
-        self._blink_rec_indicator()
-
-    def _blink_rec_indicator(self):
-        self.rec_indicator_var.set("● REC" if self._rec_blink_visible else "")
-        self._rec_blink_visible = not self._rec_blink_visible
-        self._rec_blink_job = self.root.after(500, self._blink_rec_indicator)
-
-    def _stop_rec_blink(self):
-        """「● REC」インジケーターの点滅を止めて非表示にする"""
-        if self._rec_blink_job:
-            self.root.after_cancel(self._rec_blink_job)
-            self._rec_blink_job = None
-        self.rec_indicator_var.set("")
 
     # 減衰速度（1回の描画更新あたりの減衰量）。値が大きいほど素早く0に落ちる
     EQ_DECAY_PER_TICK = 0.06

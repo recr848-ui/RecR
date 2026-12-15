@@ -69,10 +69,8 @@ class AreaWatchMixin:
         stations = self.manager.get_stations()
         if hasattr(self, 'area_label'):
             self.area_label.config(text=self._area_label_text())
-        for combo_name in ('top_bar_station_combo', 'recording_station_combo', 'schedule_station_combo'):
-            combo = getattr(self, combo_name, None)
-            if combo is not None:
-                combo.config(values=stations)
+        if hasattr(self, 'station_combo'):
+            self.station_combo.config(values=stations)
         if hasattr(self, 'default_station_menu'):
             self._build_default_station_menu()
         if hasattr(self, 'search_station_grid'):
@@ -80,9 +78,6 @@ class AreaWatchMixin:
 
         # 選んでいた局が新しいエリアに無ければ、新しいエリアの局に切り替える
         fallback = "NHK-FM" if "NHK-FM" in stations else (stations[0] if stations else "")
-        for var in (self.playback_station_var, self.recording_station_var):
-            if var.get() not in stations:
-                var.set(fallback)
         if self.schedule_station_var.get() not in stations:
             self.schedule_station_var.set(fallback)
             self.load_schedule_for_current_station()

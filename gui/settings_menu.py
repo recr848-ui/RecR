@@ -178,6 +178,8 @@ class SettingsMenuMixin:
             self._apply_canvas_theme()
         self._apply_menu_theme()
         self._apply_notice_theme()
+        if hasattr(self, 'top_bar'):
+            self._apply_top_bar_theme()
 
     def _apply_canvas_theme(self):
         """ttkテーマの管理外であるtk.Canvasの背景色を、現在のテーマに合わせて更新する"""
@@ -350,6 +352,7 @@ class SettingsMenuMixin:
             return
         self.manager.output_dir = folder
         self.manager.save_settings({'output_dir': str(folder)})
+        self._update_status_row()
         if hasattr(self, 'files_tree'):
             self._refresh_files_list()
         messagebox.showinfo("録音保存先", f"録音保存先を変更しました:\n{chosen}")

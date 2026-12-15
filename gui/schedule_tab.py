@@ -27,20 +27,9 @@ class ScheduleTabMixin:
         control_frame = ttk.Frame(parent, padding=10)
         control_frame.pack(fill=tk.X)
 
-        ttk.Label(control_frame, text="ステーション：").pack(side=tk.LEFT)
-        station_combo = ttk.Combobox(
-            control_frame,
-            textvariable=self.schedule_station_var,
-            values=self.manager.get_stations(),
-            state="readonly",
-            width=14
-        )
-        station_combo.pack(side=tk.LEFT, padx=5)
-        station_combo.bind("<<ComboboxSelected>>", self.on_schedule_station_changed)
-        self.schedule_station_combo = station_combo
-
+        # 局は上部バーで選ぶ
         self.area_label = ttk.Label(control_frame, text=self._area_label_text(), style="Sub.TLabel")
-        self.area_label.pack(side=tk.LEFT, padx=(15, 0))
+        self.area_label.pack(side=tk.LEFT)
 
         ttk.Button(
             control_frame,
@@ -202,7 +191,7 @@ class ScheduleTabMixin:
         self.schedule_canvas.yview_moveto(target_frac)
 
     def on_schedule_station_changed(self, event=None):
-        """番組表タブのステーション切り替え時: 番組表を切り替え先のステーションのものに更新"""
+        """上部バーで局を変えたとき: 番組表をその局のものに更新"""
         if self.schedule_mode_var.get() == 'timefree':
             self.load_timefree_schedule_for_current_station()
         else:

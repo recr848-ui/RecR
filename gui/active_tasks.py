@@ -1,4 +1,4 @@
-"""右上パネル：進行中の録音・タイムフリーダウンロードの表示と停止"""
+"""録音中の帯：進行中の録音・タイムフリーダウンロードの表示と停止"""
 
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -44,9 +44,11 @@ class ActiveTasksMixin:
             return
         entry['done'] = done
         entry['total'] = total
-        label = self._download_progress_labels.get(key)
-        if label is not None:
+        widgets = self._download_progress_labels.get(key)
+        if widgets is not None:
+            label, bar = widgets
             label.config(text=self._format_download_progress_text(entry))
+            bar.config(value=self._download_percent(entry))
 
     def _unregister_active_download(self, key):
         """タイムフリー取得の終了に伴い、右上パネルからその表示を取り除く"""
@@ -54,63 +56,83 @@ class ActiveTasksMixin:
             self._download_progress_labels.pop(key, None)
             self._refresh_active_recordings_panel()
 
+    def _download_percent(self, entry):
+        done, total = entry['done'], entry['total']
+        return int(done * 100 / total) if total else 0
+
     def _format_download_progress_text(self, entry):
-        label = "NHK聴き逃し" if "|radiru|" in entry.get('key', '') else "タイムフリー"
-        base = f"⬇ {entry['station']}「{entry['title']}」 {label}取得中..."
+        """帯に出す「局「番組」42%（残り約1分）」の部分（「⬇ 取得中」の見出しは別のラベル）"""
+        label = "（NHK聴き逃し）" if "|radiru|" in entry.get('key', '') else ""
+        base = f"{entry['station']}「{entry['title']}」{label}"
         done, total = entry['done'], entry['total']
         if not total:
             return base
 
-        percent = int(done * 100 / total)
+        percent = self._download_percent(entry)
         remaining_text = ""
         if done > 0:
             elapsed = (datetime.now() - entry['start_dt']).total_seconds()
             if elapsed > 0:
                 remaining_seconds = (total - done) * (elapsed / done)
                 remaining_text = f"（残り約{self._format_duration(remaining_seconds)}）"
-        return f"{base} {percent}%{remaining_text}"
+        return f"{base}{percent}%{remaining_text}"
 
     def _format_duration(self, seconds):
         """秒数を「1時間2分」「5分」「30秒」のような大まかな日本語表記にする"""
         return reservation_logic.format_duration(seconds)
 
-    def _refresh_active_recordings_panel(self):
-        """右上の「現在録音中／タイムフリー取得中」パネルを、現在の状態から作り直す
+    # 帯の1行に並べる件数。これを超えたら次の行に送る
+    STRIP_ITEMS_PER_ROW = 2
 
-        録音の各行には停止ボタンを添え、手動録音・予約録音のどちらもここから途中停止できるようにする。
+    def _refresh_active_recordings_panel(self):
+        """録音中・取得中の帯を、今の状態から作り直す。進行中のものが無ければ帯を隠す
+
+        どの項目にも停止ボタンを付け、手動録音・予約録音・取得のどれもここから止められる。
         """
-        for widget in self.active_recordings_frame.winfo_children():
+        frame = self.active_recordings_frame
+        for widget in frame.winfo_children():
             widget.destroy()
         self._download_progress_labels = {}
+
+        items = []
         for station in sorted(self._active_recordings):
             info = self._active_recordings[station]
             text = (
-                f"● {station}「{info['title']}」 "
+                f"{station}「{info['title']}」"
                 f"{info['start_dt'].strftime('%H:%M')}-{info['end_dt'].strftime('%H:%M')}"
             )
-            row = ttk.Frame(self.active_recordings_frame)
-            row.pack(anchor=tk.E)
-            ttk.Label(
-                row, text=text, style="Rec.TLabel"
-            ).pack(side=tk.LEFT)
-            ttk.Button(
-                row, text="■", width=2,
-                command=lambda s=station: self._stop_recording_by_station(s)
-            ).pack(side=tk.LEFT, padx=(4, 0))
+            items.append(("● 録音中", "StripRec.TLabel", text, None,
+                          lambda s=station: self._stop_recording_by_station(s)))
         for key in sorted(self._active_downloads):
             entry = self._active_downloads[key]
-            row = ttk.Frame(self.active_recordings_frame)
-            row.pack(anchor=tk.E)
-            label = ttk.Label(
-                row, text=self._format_download_progress_text(entry),
-                style="Info.TLabel"
+            items.append(("⬇ 取得中", "StripInfo.TLabel", self._format_download_progress_text(entry), entry,
+                          lambda k=key: self._stop_download_by_key(k)))
+
+        for index, (heading, heading_style, text, entry, on_stop) in enumerate(items):
+            item = ttk.Frame(frame, style="Strip.TFrame")
+            item.grid(row=index // self.STRIP_ITEMS_PER_ROW, column=index % self.STRIP_ITEMS_PER_ROW,
+                      sticky=tk.W, padx=(0, 40), pady=2)
+            ttk.Label(item, text=heading, style=heading_style).pack(side=tk.LEFT)
+            label = ttk.Label(item, text=text, style="Strip.TLabel")
+            label.pack(side=tk.LEFT, padx=(6, 0))
+            if entry is not None:
+                bar = ttk.Progressbar(
+                    item, style="Strip.Horizontal.TProgressbar", length=120, maximum=100,
+                    value=self._download_percent(entry)
+                )
+                bar.pack(side=tk.LEFT, padx=(12, 0))
+                self._download_progress_labels[entry['key']] = (label, bar)
+            ttk.Button(item, text="■ 停止", style="Strip.TButton", width=6, command=on_stop).pack(
+                side=tk.LEFT, padx=(12, 0)
             )
-            label.pack(side=tk.LEFT)
-            self._download_progress_labels[key] = label
-            ttk.Button(
-                row, text="■", width=2,
-                command=lambda k=key: self._stop_download_by_key(k)
-            ).pack(side=tk.LEFT, padx=(4, 0))
+
+        strip = getattr(self, 'active_strip', None)
+        if strip is None:
+            return
+        if items and not strip.winfo_manager():
+            strip.pack(side=tk.TOP, fill=tk.X, after=self.top_bar_line)
+        elif not items and strip.winfo_manager():
+            strip.pack_forget()
 
     def _stop_download_by_key(self, key):
         """指定のタイムフリー取得（「局名|ft」キー）を停止する
@@ -131,8 +153,7 @@ class ActiveTasksMixin:
     def _stop_recording_by_station(self, station):
         """指定局の録音を停止する（手動録音・予約録音のどちらでも使える共通処理）
 
-        手動録音タブが今まさにその局を制御中であれば、ボタン状態やREC点滅も
-        まとめてリセットするため録音タブ側のstop_recording()を経由させる。
+        上部バーの録音ボタンで始めた録音なら、ボタンの表示も戻すため stop_recording() を経由させる。
         それ以外（予約録音などバックグラウンドの録音）はマネージャーを直接止める。
         """
         if not station:

@@ -123,9 +123,6 @@ class TrayMixin:
         if self._recording_watch_job:
             self.root.after_cancel(self._recording_watch_job)
             self._recording_watch_job = None
-        if self._rec_blink_job:
-            self.root.after_cancel(self._rec_blink_job)
-            self._rec_blink_job = None
         if self._reservation_check_job:
             self.root.after_cancel(self._reservation_check_job)
             self._reservation_check_job = None
