@@ -39,7 +39,8 @@ class WidgetHelpersMixin:
             list_frame, columns=[c[0] for c in columns], show="headings", selectmode="extended"
         )
         for col, heading, width in columns:
-            tree.heading(col, text=heading, command=lambda c=col: self._sort_treeview_column(tree, c, False))
+            tree.heading(col, text=heading, anchor=tk.W,
+                         command=lambda c=col: self._sort_treeview_column(tree, c, False))
             tree.column(col, width=width, anchor=tk.W)
 
         scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=tree.yview)
@@ -48,6 +49,22 @@ class WidgetHelpersMixin:
         scroll.pack(side=tk.LEFT, fill=tk.Y)
         tree.bind("<Double-1>", lambda e: on_double_click())
         return tree
+
+    def _bind_delete_button(self, tree, button):
+        """「削除」ボタンは、一覧で何か選んでいるときだけ押せるようにする"""
+        tree.bind("<<TreeviewSelect>>", lambda e: self._update_delete_button(tree, button), add="+")
+        self._update_delete_button(tree, button)
+
+    def _update_delete_button(self, tree, button):
+        # state オプションで切り替える（_set_app_busy が戻すのは state オプションのため）
+        button.configure(state=tk.NORMAL if tree.selection() else tk.DISABLED)
+
+    def _apply_list_theme(self):
+        """一覧の「無効」の行を薄い文字にする（テーマを切り替えたときも塗り直す）"""
+        for name in ('reservation_tree', 'freeword_tree'):
+            tree = getattr(self, name, None)
+            if tree is not None:
+                tree.tag_configure("disabled", foreground=self.colors['sub'])
 
     def _sort_treeview_column(self, tree, col, reverse):
         """Treeviewの列見出しクリックで、その列の値に基づき行を並べ替える

@@ -180,6 +180,7 @@ class SettingsMenuMixin:
         self._apply_notice_theme()
         if hasattr(self, 'top_bar'):
             self._apply_top_bar_theme()
+        self._apply_list_theme()
 
     def _apply_canvas_theme(self):
         """ttkテーマの管理外であるtk.Canvasの背景色を、現在のテーマに合わせて更新する"""

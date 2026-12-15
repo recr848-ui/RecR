@@ -1,56 +1,73 @@
-"""「保存先フォルダ」タブ：録音ファイルの一覧・再生・削除"""
+"""「録音ファイル」タブ：録音ファイルの一覧・再生・削除"""
 
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime
 import os
 
+from gui import guide_text, recording_info
+
 
 class FilesTabMixin:
     AUDIO_FILE_EXTENSIONS = {".aac", ".m4a", ".mp3", ".wav"}
 
     def setup_files_tab(self, parent):
-        """「保存先フォルダ」タブのUIをセットアップ（録音済み音声ファイルの一覧・再生・削除）"""
-        control_frame = ttk.Frame(parent, padding=10)
+        """「録音ファイル」タブ（保存先フォルダの録音の一覧・再生・削除）"""
+        control_frame = ttk.Frame(parent, padding=(16, 12, 16, 10))
         control_frame.pack(fill=tk.X)
 
         ttk.Button(
-            control_frame, text="更新", command=self._refresh_files_list
+            control_frame, text="再生", style="Accent.TButton", command=self._play_selected_file
         ).pack(side=tk.LEFT)
-        ttk.Button(
-            control_frame, text="再生", command=self._play_selected_file
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="フォルダを開く", command=self._open_output_folder
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="保存先を変更...", command=self._change_output_dir
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="削除", command=self._delete_selected_files
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="CMチャプターを付ける", command=self._add_cm_chapters_to_files
-        ).pack(side=tk.LEFT, padx=5)
+        for text, command in (
+            ("フォルダを開く", self._open_output_folder),
+            ("保存先を変更", self._change_output_dir),
+            ("CMチャプターを付ける", self._add_cm_chapters_to_files),
+            ("更新", self._refresh_files_list),
+        ):
+            ttk.Button(control_frame, text=text, command=command).pack(side=tk.LEFT, padx=(8, 0))
+        self.files_delete_button = ttk.Button(
+            control_frame, text="削除", style="Danger.TButton", command=self._delete_selected_files
+        )
+        self.files_delete_button.pack(side=tk.RIGHT)
+        self.files_count_label = ttk.Label(control_frame, style="Sub.TLabel")
+        self.files_count_label.pack(side=tk.RIGHT, padx=(0, 12))
 
-        self.files_dir_label = ttk.Label(parent, style="Sub.TLabel", padding=(10, 0))
-        self.files_dir_label.pack(fill=tk.X)
+        # 保存先は画面下のステータス行に出す。ここでは保存先が無いときの案内だけに使う
+        self.files_dir_label = ttk.Label(parent, style="Sub.TLabel", padding=(16, 0))
 
-        list_frame = ttk.Frame(parent, padding=10)
+        list_frame = ttk.Frame(parent, padding=(16, 0, 16, 12))
         list_frame.pack(fill=tk.BOTH, expand=True)
 
         tree = self._create_list_treeview(list_frame, [
-            ("name", "ファイル名", 400),
-            ("modified", "更新日時", 150),
-            ("size", "サイズ", 100),
+            ("datetime", "放送日時", 160),
+            ("station", "局", 150),
+            ("title", "番組名", 520),
+            ("size", "サイズ", 90),
         ], self._play_selected_file)
+        self._bind_delete_button(tree, self.files_delete_button)
 
         self.files_tree = tree
         self._files_row_map = {}
-        # サイズ列は「KB」「MB」の表示が混じるため、バイト数で並べ替える
+        # サイズ列は「KB」「MB」の表示が混じるため、バイト数で並べ替える。
+        # 放送日時の列も表示文字列ではなく日時で比べる
         self._files_row_sizes = {}
-        tree._sort_keys = {"size": lambda item: self._files_row_sizes.get(item, 0)}
+        self._files_row_datetimes = {}
+        self._recording_info_cache = {}
+        tree._sort_keys = {
+            "size": lambda item: self._files_row_sizes.get(item, 0),
+            "datetime": lambda item: self._files_row_datetimes.get(item, datetime.min),
+        }
         self._refresh_files_list()
+
+    def _recording_info(self, path, stat):
+        """タグの読み取りは重いので、同じファイル（更新日時・サイズが同じ）は使い回す"""
+        key = (path, stat.st_mtime, stat.st_size)
+        info = self._recording_info_cache.get(key)
+        if info is None:
+            info = recording_info.read_recording_info(path, stat)
+            self._recording_info_cache[key] = info
+        return info
 
     def _refresh_files_list(self):
         """保存先フォルダ内の音声ファイル一覧を作り直す（音声ファイルのみ表示）"""
@@ -59,10 +76,13 @@ class FilesTabMixin:
         tree.delete(*tree.get_children())
         self._files_row_map = {}
         self._files_row_sizes = {}
+        self._files_row_datetimes = {}
 
         output_dir = self.manager.output_dir
         self.files_dir_label.configure(text=f"保存先: {output_dir}")
         if not output_dir.exists():
+            self.files_count_label.configure(text="保存先のフォルダがありません")
+            self._update_delete_button(tree, self.files_delete_button)
             return
 
         files = [
@@ -75,19 +95,27 @@ class FilesTabMixin:
 
         for f in files:
             stat = f.stat()
-            modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
+            info = self._recording_info(f, stat)
+            when = info['datetime']
+            weekday = self.WEEKDAY_LABELS[when.weekday()]
+            when_text = when.strftime(f"%m/%d({weekday}) %H:%M" if info['has_time'] else f"%m/%d({weekday})")
             size_kb = stat.st_size / 1024
             size_text = f"{size_kb / 1024:.1f} MB" if size_kb >= 1024 else f"{size_kb:.0f} KB"
-            item_id = tree.insert("", tk.END, values=(f.name, modified, size_text))
+            item_id = tree.insert("", tk.END, values=(
+                when_text, guide_text.clean(info['station']), guide_text.clean(info['title']), size_text
+            ))
             self._files_row_map[item_id] = f
             self._files_row_sizes[item_id] = stat.st_size
+            self._files_row_datetimes[item_id] = when
         self._restore_treeview_view(tree, self._files_row_map, view)
+        self.files_count_label.configure(text=f"{len(files)}件の録音")
+        self._update_delete_button(tree, self.files_delete_button)
 
     def _get_selected_files(self):
         """ファイル一覧で選択中の行に対応するパスを全て取得する（未選択なら空リスト）"""
         selection = self.files_tree.selection()
         if not selection:
-            messagebox.showinfo("保存先フォルダ", "ファイルを選択してください。")
+            messagebox.showinfo("録音ファイル", "ファイルを選択してください。")
             return []
         return [self._files_row_map[item_id] for item_id in selection if item_id in self._files_row_map]
 
@@ -97,10 +125,10 @@ class FilesTabMixin:
         if not files:
             return
         if len(files) > 1:
-            messagebox.showinfo("保存先フォルダ", "再生は1件ずつ選択して行ってください。")
+            messagebox.showinfo("録音ファイル", "再生は1件ずつ選択して行ってください。")
             return
         if not files[0].exists():
-            messagebox.showerror("保存先フォルダ", "ファイルが見つかりません。")
+            messagebox.showerror("録音ファイル", "ファイルが見つかりません。")
             self._refresh_files_list()
             return
         os.startfile(str(files[0]))

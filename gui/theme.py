@@ -257,6 +257,8 @@ def apply(root, name):
         "TButton", background=c["panel"], foreground=c["fg"], bordercolor=c["line"],
         lightcolor=c["panel"], darkcolor=c["panel"], padding=(10, 4), relief="solid",
         focuscolor=c["panel"],
+        # clam の既定（最低11文字分）だと短いボタンが間延びするので、文字に合わせる
+        width=-4,
     )
     style.map(
         "TButton",
@@ -279,6 +281,7 @@ def apply(root, name):
         bordercolor=[("disabled", c["line"])],
     )
     style.configure("Danger.TButton", foreground=c["rec"])
+    style.map("Danger.TButton", foreground=[("disabled", c["line"])])
 
     # 「モダン／レトロ」のような、選んだほうが塗られる切り替えボタン
     style.configure(
@@ -349,7 +352,7 @@ def apply(root, name):
 
     style.configure(
         "Treeview", background=c["panel"], fieldbackground=c["panel"], foreground=c["fg"],
-        bordercolor=c["line"], lightcolor=c["panel"], darkcolor=c["panel"], rowheight=26,
+        bordercolor=c["line"], lightcolor=c["panel"], darkcolor=c["panel"], rowheight=32,
     )
     style.map(
         "Treeview",
@@ -358,7 +361,7 @@ def apply(root, name):
     )
     style.configure(
         "Treeview.Heading", background=c["sel"], foreground=c["fg"], bordercolor=c["line"],
-        lightcolor=c["sel"], darkcolor=c["sel"], relief="flat", padding=(6, 4),
+        lightcolor=c["sel"], darkcolor=c["sel"], relief="flat", padding=(8, 7),
         font=(body, BASE_FONT_SIZE, "bold"),
     )
     style.map("Treeview.Heading", background=[("active", c["sel"])])

@@ -871,8 +871,9 @@ def test_reservation_list_shows_overdue_unrun_and_merged_datetime(app, monkeypat
     assert rows['past']['status'] == "未実行"
     assert rows['future']['status'] == "待機中"
     assert rows['weekly']['status'] == "待機中"
-    assert rows['past']['schedule'] == f"{past} 21:05-21:55"
-    assert rows['weekly']['schedule'].endswith("曜日 21:05-21:55")
+    past_day = datetime.strptime(past, "%Y-%m-%d").date()
+    assert rows['past']['schedule'] == f"{app._date_label(past_day)} 21:05–21:55"
+    assert rows['weekly']['schedule'].startswith("毎週") and rows['weekly']['schedule'].endswith("曜 21:05–21:55")
     assert "time" not in tree["columns"]
 
 
@@ -885,10 +886,10 @@ def test_files_list_sorts_size_column_by_bytes(app, tmp_path):
 
     tree = app.files_tree
     app._sort_treeview_column(tree, "size", False)
-    assert [tree.set(item, "name") for item in tree.get_children("")] == ["c.mp3", "a.mp3", "b.mp3"]
+    assert [tree.set(item, "title") for item in tree.get_children("")] == ["c.mp3", "a.mp3", "b.mp3"]
 
     app._sort_treeview_column(tree, "size", True)
-    assert [tree.set(item, "name") for item in tree.get_children("")] == ["b.mp3", "a.mp3", "c.mp3"]
+    assert [tree.set(item, "title") for item in tree.get_children("")] == ["b.mp3", "a.mp3", "c.mp3"]
 
 
 def _old_file(path, size=1024):
@@ -906,7 +907,7 @@ def test_cm_chapter_button_queues_selected_m4a_or_all(app, monkeypatch, tmp_path
     (tmp_path / "recording.m4a").write_bytes(b"\0" * 1024)  # 更新されたばかり＝録音中かもしれない
     _old_file(tmp_path / ".a.cmtmp.m4a")  # 付けている途中の一時ファイルは一覧に出さない
     app._refresh_files_list()
-    assert ".a.cmtmp.m4a" not in [app.files_tree.set(i, "name") for i in app.files_tree.get_children("")]
+    assert ".a.cmtmp.m4a" not in [app.files_tree.set(i, "title") for i in app.files_tree.get_children("")]
     requested = []
     monkeypatch.setattr(app.cm_chapterer, "request", lambda path, reason: requested.append((path, reason)))
     monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: True)
@@ -1923,3 +1924,68 @@ def test_tooltip_stays_on_screen(app):
     assert tip.winfo_rootx() + tip.winfo_width() <= app.root.winfo_screenwidth()
     assert tip.winfo_rooty() + tip.winfo_height() <= app.root.winfo_screenheight()
     app._hide_tooltip()
+
+
+def test_reservation_dates_read_today_and_tomorrow_and_disabled_rows_are_dimmed(app, monkeypatch):
+    today = datetime.now().date()
+    reservations = [
+        {'id': 't', 'station': 'A', 'repeat': 'once', 'date_iso': today.isoformat(),
+         'start': '23:00', 'end': '23:50', 'title': 'Ｔｏｄａｙ', 'enabled': True},
+        {'id': 'm', 'station': 'A', 'repeat': 'once', 'date_iso': (today + timedelta(days=1)).isoformat(),
+         'start': '18:00', 'end': '18:50', 'title': 'b', 'enabled': False},
+        {'id': 'w', 'station': 'A', 'repeat': 'weekly', 'weekday': 2,
+         'start': '22:00', 'end': '23:00', 'title': 'c', 'enabled': True},
+    ]
+    monkeypatch.setattr(app.manager, "load_reservations", lambda: reservations)
+    app._refresh_reservation_list()
+    tree = app.reservation_tree
+    rows = {app._reservation_row_map[i]: (tree.set(i), tree.item(i, "tags")) for i in tree.get_children("")}
+    assert rows['t'][0]['schedule'] == "今日 23:00–23:50"
+    assert rows['t'][0]['title'] == "Today"
+    assert rows['m'][0]['schedule'] == "明日 18:00–18:50"
+    assert rows['m'][0]['status'] == "無効" and "disabled" in rows['m'][1]
+    assert rows['w'][0]['schedule'] == "毎週水曜 22:00–23:00"
+    assert app.reservation_count_label.cget("text") == "3件"
+
+
+def test_delete_buttons_work_only_with_a_selection(app, monkeypatch):
+    reservations = [{'id': 'x', 'station': 'A', 'repeat': 'once', 'date_iso': '2099-01-01',
+                     'start': '10:00', 'end': '11:00', 'title': 't', 'enabled': True}]
+    monkeypatch.setattr(app.manager, "load_reservations", lambda: reservations)
+    app._refresh_reservation_list()
+    tree = app.reservation_tree
+    assert app.reservation_delete_button.instate(["disabled"])
+    tree.selection_set(tree.get_children("")[0])
+    app.root.update()
+    assert not app.reservation_delete_button.instate(["disabled"])
+    assert app.freeword_delete_button.instate(["disabled"])
+
+
+def test_freeword_list_shows_on_off_and_dash_for_no_conditions(app):
+    app.manager.add_freeword({"keyword": "あ", "stations": ["A"]})
+    app.manager.add_freeword({"keyword": "い", "stations": ["A"], "enabled": False, "exclude_rerun": True})
+    app._refresh_freeword_list()
+    tree = app.freeword_tree
+    rows = {tree.set(i, "keyword"): (tree.set(i), tree.item(i, "tags")) for i in tree.get_children("")}
+    assert rows["あ"][0]["enabled"] == "オン" and rows["あ"][0]["conditions"] == "—"
+    assert rows["い"][0]["enabled"] == "オフ" and "disabled" in rows["い"][1]
+
+
+def test_files_list_reads_station_title_and_time_from_tags_and_name(app, tmp_path):
+    from mutagen.id3 import ID3, TALB, TIT3
+    app.manager.output_dir = tmp_path
+    tagged = tmp_path / "TBSラジオ_20261207_210500.mp3"
+    tagged.write_bytes(b"\0" * 2048)
+    tags = ID3()
+    tags.add(TALB(encoding=3, text=["TBSラジオ"]))
+    tags.add(TIT3(encoding=3, text=["番組の名前"]))
+    tags.save(tagged, v2_version=3)
+    plain = tmp_path / "memo.mp3"
+    plain.write_bytes(b"\0" * 1024)
+    app._refresh_files_list()
+    tree = app.files_tree
+    rows = {tree.set(i, "title"): tree.set(i) for i in tree.get_children("")}
+    assert rows["番組の名前"]["station"] == "TBSラジオ"
+    assert rows["番組の名前"]["datetime"] == "12/07(月) 21:05"
+    assert rows["memo.mp3"]["station"] == ""
+    assert app.files_count_label.cget("text") == "2件の録音"

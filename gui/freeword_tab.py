@@ -10,51 +10,46 @@ from utils.radiko_manager import (
 
 class FreewordTabMixin:
     def setup_freeword_tab(self, parent):
-        """「フリーワード」タブのUIをセットアップ（キーワードの一覧・追加・編集・削除）
+        """「キーワード」タブ（キーワードの一覧・追加・編集・削除）
 
         登録したキーワードは、番組表の取得・更新のたびに対象局の番組と自動的に
-        照合され、一致した未来の番組が「予約録音」タブへ1回のみの予約として
+        照合され、一致した未来の番組が「予約」タブへ1回のみの予約として
         自動登録される。
         """
-        control_frame = ttk.Frame(parent, padding=10)
+        control_frame = ttk.Frame(parent, padding=(16, 12, 16, 10))
         control_frame.pack(fill=tk.X)
 
         ttk.Button(
-            control_frame, text="新規キーワード...", command=self._open_freeword_dialog
+            control_frame, text="新規キーワード", style="Accent.TButton", command=self._open_freeword_dialog
         ).pack(side=tk.LEFT)
-        ttk.Button(
-            control_frame, text="編集...", command=self._edit_selected_freeword
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="有効にする",
-            command=lambda: self._set_selected_freewords_enabled(True)
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="無効にする",
-            command=lambda: self._set_selected_freewords_enabled(False)
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="削除", command=self._delete_selected_freeword
-        ).pack(side=tk.LEFT, padx=5)
+        for text, command in (
+            ("編集", self._edit_selected_freeword),
+            ("有効にする", lambda: self._set_selected_freewords_enabled(True)),
+            ("無効にする", lambda: self._set_selected_freewords_enabled(False)),
+        ):
+            ttk.Button(control_frame, text=text, command=command).pack(side=tk.LEFT, padx=(8, 0))
+        self.freeword_delete_button = ttk.Button(
+            control_frame, text="削除", style="Danger.TButton", command=self._delete_selected_freeword
+        )
+        self.freeword_delete_button.pack(side=tk.RIGHT)
+        # 番組表を取るたびに照合し、一致した番組を「予約」タブに自動で入れる
+        ttk.Label(control_frame, text="一致した番組を自動で予約します", style="Sub.TLabel").pack(
+            side=tk.RIGHT, padx=(0, 12)
+        )
 
-        ttk.Label(
-            parent,
-            text="登録したキーワードは、番組表の取得・更新のたびに対象局と照合され、"
-                 "一致した未来の番組が「予約録音」タブへ自動登録されます。",
-            style="Sub.TLabel", padding=(10, 0)
-        ).pack(fill=tk.X)
-
-        list_frame = ttk.Frame(parent, padding=10)
+        list_frame = ttk.Frame(parent, padding=(16, 0, 16, 12))
         list_frame.pack(fill=tk.BOTH, expand=True)
 
         tree = self._create_list_treeview(list_frame, [
-            ("enabled", "有効", 50),
-            ("keyword", "キーワード", 200),
-            ("conditions", "条件", 220),
-            ("stations", "対象局", 500),
+            ("enabled", "有効", 70),
+            ("keyword", "キーワード", 320),
+            ("conditions", "条件", 240),
+            ("stations", "対象局", 480),
         ], self._edit_selected_freeword)
+        self._bind_delete_button(tree, self.freeword_delete_button)
 
         self.freeword_tree = tree
+        self._apply_list_theme()
         self._freeword_row_map = {}
         self._refresh_freeword_list()
 
@@ -66,17 +61,20 @@ class FreewordTabMixin:
         self._freeword_row_map = {}
 
         for fw in self.manager.load_freewords():
+            enabled = fw.get('enabled', True)
             item_id = tree.insert(
                 "", tk.END,
                 values=(
-                    "○" if fw.get('enabled', True) else "×",
+                    "オン" if enabled else "オフ",
                     fw.get('keyword', ''),
-                    describe_freeword_conditions(fw),
+                    describe_freeword_conditions(fw) or "—",
                     "、".join(fw.get('stations', [])),
-                )
+                ),
+                tags=() if enabled else ("disabled",),
             )
             self._freeword_row_map[item_id] = fw.get('id')
         self._restore_treeview_view(tree, self._freeword_row_map, view)
+        self._update_delete_button(tree, self.freeword_delete_button)
 
     def _get_selected_freewords(self):
         """フリーワード一覧で選択中の行に対応するデータを全て取得する（未選択なら空リスト）"""
