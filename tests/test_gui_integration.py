@@ -1989,3 +1989,98 @@ def test_files_list_reads_station_title_and_time_from_tags_and_name(app, tmp_pat
     assert rows["番組の名前"]["datetime"] == "12/07(月) 21:05"
     assert rows["memo.mp3"]["station"] == ""
     assert app.files_count_label.cget("text") == "2件の録音"
+
+
+def test_notice_badge_shows_until_the_tab_is_opened(app):
+    app.select_tab("schedule")
+    app._set_notice_text("## Ver9.99 リリース\n\n- 新しい機能")
+    assert app._tab_badges["notice"].winfo_manager() == "place"
+    app.select_tab("notice")
+    assert app._tab_badges["notice"].winfo_manager() == ""
+    assert app.manager.load_settings()["notice_seen_hash"] == app._notice_hash
+    app.select_tab("schedule")
+    app._set_notice_text("## Ver9.99 リリース\n\n- 新しい機能")
+    assert app._tab_badges["notice"].winfo_manager() == ""
+    # 取得に失敗した文面では印を付けない
+    app._set_notice_text("お知らせを取得できませんでした。", status="取得失敗")
+    assert app._tab_badges["notice"].winfo_manager() == ""
+
+
+def test_notice_ad_slot_is_hidden_while_there_are_no_ads(app):
+    assert app.notice_ad_frame.winfo_manager() == ""
+    app._set_notice_ad_visible(True)
+    assert app.notice_ad_frame.winfo_manager() == "pack"
+    app._set_notice_ad_visible(False)
+
+
+def _latest_toplevel(app):
+    """一番新しいダイアログ（後ろを暗くする幕は除く）"""
+    return [w for w in app.root.winfo_children()
+            if isinstance(w, tk.Toplevel) and not w.wm_overrideredirect()][-1]
+
+
+def _walk(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from _walk(child)
+
+
+def test_dialog_uses_panel_styles_and_buttons_at_bottom_right(app):
+    app._open_reservation_dialog()
+    dialog = _latest_toplevel(app)
+    try:
+        labels = [w for w in _walk(dialog) if isinstance(w, ttk.Label)]
+        assert labels[0].cget("text") == "新規予約"
+        assert labels[0].cget("style") == "DialogHead.TLabel"
+        # 既定の見た目の部品は、パネル色のダイアログ用に置き換わっている
+        assert not [w for w in labels if str(w.cget("style")) in ("", "TLabel")]
+        radios = [w for w in _walk(dialog) if isinstance(w, ttk.Radiobutton)]
+        assert radios and all(w.cget("style") == "Dialog.TRadiobutton" for w in radios)
+        # 主ボタンは右端でアクセント色、その左に「キャンセル」
+        buttons = [w for w in _walk(dialog) if isinstance(w, ttk.Button)
+                   and w.cget("text") in ("保存", "キャンセル")]
+        save = next(b for b in buttons if b.cget("text") == "保存")
+        cancel = next(b for b in buttons if b.cget("text") == "キャンセル")
+        assert save.cget("style") == "Accent.TButton"
+        assert save.master is cancel.master
+        assert save.master.pack_slaves() == [save, cancel]  # side=RIGHT で右から並ぶ
+    finally:
+        dialog.destroy()
+
+
+def test_dialog_scrim_closes_with_the_dialog(app):
+    dialog, body, buttons = app._create_dialog("テスト", "テスト")
+    dialog.deiconify()
+    app.root.deiconify()
+    app.root.update()
+    scrim = app._show_dialog_scrim(dialog)
+    try:
+        assert scrim is not None and scrim.winfo_exists()
+        assert scrim.wm_overrideredirect()
+        dialog.destroy()
+        app.root.update()
+        assert not scrim.winfo_exists()
+    finally:
+        if scrim is not None and scrim.winfo_exists():
+            scrim.destroy()
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_calendar_belongs_to_the_dialog_and_marks_the_chosen_day(app):
+    app._open_reservation_dialog(prefill={"repeat": "once", "date_iso": "2030-03-14"})
+    dialog = _latest_toplevel(app)
+    try:
+        button = next(w for w in _walk(dialog)
+                      if isinstance(w, ttk.Button) and w.cget("text") == "カレンダー")
+        button.invoke()
+        popup = next(w for w in dialog.winfo_children() if isinstance(w, tk.Toplevel))
+        days = {w.cget("text"): w for w in _walk(popup) if isinstance(w, ttk.Button)}
+        assert days["14"].cget("style") == "Calendar.Accent.TButton"
+        assert days["15"].cget("style") == "Calendar.TButton"
+        days["20"].invoke()
+        assert not popup.winfo_exists()
+        entry = next(w for w in _walk(dialog) if w.winfo_class() == "TEntry")
+        assert entry.get() == "2030-03-20"
+    finally:
+        dialog.destroy()

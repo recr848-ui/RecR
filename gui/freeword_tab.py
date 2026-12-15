@@ -3,6 +3,8 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from gui import guide_text
+
 from utils.radiko_manager import (
     WEEKDAY_LABELS, describe_freeword_conditions, freeword_exclusion_reason, parse_hhmm,
 )
@@ -141,15 +143,8 @@ class FreewordTabMixin:
 
     def _open_freeword_dialog(self, existing=None):
         """フリーワードの新規追加・編集ダイアログを開く"""
-        dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
-        dialog.title("キーワードの編集" if existing else "新規フリーワード")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.resizable(False, False)
-
-        frame = ttk.Frame(dialog, padding=15)
-        frame.pack(fill=tk.BOTH, expand=True)
+        heading = "キーワードの編集" if existing else "新規キーワード"
+        dialog, frame, buttons = self._create_dialog(heading, heading)
         frame.columnconfigure(0, minsize=110)
         frame.columnconfigure(1, weight=1)
 
@@ -158,19 +153,21 @@ class FreewordTabMixin:
 
         ttk.Label(frame, text="キーワード：").grid(row=row, column=0, sticky=tk.W, pady=4)
         keyword_var = tk.StringVar(value=data.get('keyword', ''))
-        ttk.Entry(frame, textvariable=keyword_var, width=30).grid(
-            row=row, column=1, sticky=tk.EW, pady=4
+        ttk.Entry(frame, textvariable=keyword_var, width=52).grid(
+            row=row, column=1, sticky=tk.W, pady=4
         )
         row += 1
 
         ttk.Label(
             frame, text="番組名・概要・出演者のいずれかに部分一致した番組を自動予約します。",
-            style="Sub.TLabel", wraplength=280
-        ).grid(row=row, column=0, columnspan=2, sticky=tk.W, pady=(0, 8))
+            style="Sub.TLabel"
+        ).grid(row=row, column=0, columnspan=2, sticky=tk.W, pady=(2, 0))
         row += 1
 
-        stations_frame = ttk.LabelFrame(frame, text="対象局", padding=5)
-        stations_frame.grid(row=row, column=0, columnspan=2, sticky=tk.EW, pady=4)
+        self._add_dialog_section(frame, "対象局", row=row)
+        row += 1
+        stations_frame = ttk.Frame(frame)
+        stations_frame.grid(row=row, column=0, columnspan=2, sticky=tk.EW)
         row += 1
 
         button_row = ttk.Frame(stations_frame)
@@ -183,10 +180,10 @@ class FreewordTabMixin:
         ttk.Button(
             button_row, text="全解除",
             command=lambda: [v.set(False) for v in station_vars.values()]
-        ).pack(side=tk.LEFT, padx=5)
+        ).pack(side=tk.LEFT, padx=(8, 0))
 
         checkbox_grid = ttk.Frame(stations_frame)
-        checkbox_grid.pack(fill=tk.X, pady=(5, 0))
+        checkbox_grid.pack(fill=tk.X, pady=(8, 0))
 
         selected_stations = set(data.get('stations', []))
         columns = 5
@@ -195,10 +192,12 @@ class FreewordTabMixin:
             station_vars[station] = var
             ttk.Checkbutton(
                 checkbox_grid, text=station, variable=var
-            ).grid(row=i // columns, column=i % columns, sticky=tk.W, padx=5, pady=2)
+            ).grid(row=i // columns, column=i % columns, sticky=tk.W, padx=(0, 24), pady=2)
 
-        conditions_frame = ttk.LabelFrame(frame, text="条件", padding=5)
-        conditions_frame.grid(row=row, column=0, columnspan=2, sticky=tk.EW, pady=4)
+        self._add_dialog_section(frame, "条件", row=row)
+        row += 1
+        conditions_frame = ttk.Frame(frame)
+        conditions_frame.grid(row=row, column=0, columnspan=2, sticky=tk.EW)
         row += 1
 
         # 新しく登録するキーワードは再放送を除くのが既定。登録済みのキーワードは、
@@ -211,8 +210,8 @@ class FreewordTabMixin:
             conditions_frame,
             text="番組名に（再）［再放送］(REPEAT)などが付く番組と、NHKの「選」「アンコール」"
                  "「アーカイブ」を除きます。\n番組名に印の無い再放送は、曜日・時間帯で除いてください。",
-            style="Sub.TLabel", wraplength=560
-        ).grid(row=1, column=0, columnspan=2, sticky=tk.W, padx=(22, 0), pady=(0, 6))
+            style="Sub.TLabel", wraplength=720
+        ).grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=(2, 8))
 
         saved_weekdays = data.get('weekdays')
         weekday_on_var = tk.BooleanVar(value=saved_weekdays is not None)
@@ -254,8 +253,8 @@ class FreewordTabMixin:
         ttk.Label(
             conditions_frame,
             text="曜日は radiko の番組表と同じく朝5時で切り替えます（深夜1時の番組は前の日の曜日）。",
-            style="Sub.TLabel", wraplength=560
-        ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(2, 0))
+            style="Sub.TLabel", wraplength=720
+        ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(4, 0))
         conditions_frame.columnconfigure(0, minsize=110)
 
         def update_condition_states():
@@ -288,8 +287,8 @@ class FreewordTabMixin:
                 )
             return conditions, None
 
-        preview_frame = ttk.LabelFrame(frame, text="対象番組の確認（保存前プレビュー）", padding=5)
-        preview_frame.grid(row=row, column=0, columnspan=2, sticky=tk.NSEW, pady=4)
+        preview_frame = ttk.Frame(frame)
+        preview_frame.grid(row=row, column=0, columnspan=2, sticky=tk.NSEW, pady=(14, 0))
         frame.rowconfigure(row, weight=1)
         row += 1
 
@@ -299,13 +298,14 @@ class FreewordTabMixin:
             preview_top, text="対象番組を確認", command=lambda: run_preview()
         ).pack(side=tk.LEFT)
         preview_status_var = tk.StringVar(value="キーワードと対象局を指定して「対象番組を確認」を押してください")
-        ttk.Label(preview_top, textvariable=preview_status_var, style="Sub.TLabel").pack(
+        ttk.Label(preview_top, textvariable=preview_status_var).pack(
             side=tk.LEFT, padx=(10, 0)
         )
 
         preview_columns = ("station", "date", "time", "title", "pfm", "note")
         preview_tree = ttk.Treeview(
-            preview_frame, columns=preview_columns, show="headings", height=6
+            preview_frame, columns=preview_columns, show="headings", height=5,
+            style="Compact.Treeview"
         )
         preview_tree.heading("station", text="局")
         preview_tree.heading("date", text="日付")
@@ -313,19 +313,21 @@ class FreewordTabMixin:
         preview_tree.heading("title", text="番組名")
         preview_tree.heading("pfm", text="出演者")
         preview_tree.heading("note", text="除外")
-        preview_tree.column("station", width=80, anchor=tk.W)
+        preview_tree.column("station", width=120, anchor=tk.W)
         preview_tree.column("date", width=80, anchor=tk.W)
-        preview_tree.column("time", width=100, anchor=tk.W)
-        preview_tree.column("title", width=260, anchor=tk.W)
-        preview_tree.column("pfm", width=160, anchor=tk.W)
-        preview_tree.column("note", width=70, anchor=tk.W)
+        preview_tree.column("time", width=95, anchor=tk.W)
+        preview_tree.column("title", width=300, anchor=tk.W)
+        preview_tree.column("pfm", width=170, anchor=tk.W)
+        preview_tree.column("note", width=60, anchor=tk.W)
+        for column in preview_columns:
+            preview_tree.heading(column, anchor=tk.W)
         preview_tree.tag_configure("excluded", foreground=self.colors["sub"])
         preview_scroll = ttk.Scrollbar(
             preview_frame, orient=tk.VERTICAL, command=preview_tree.yview
         )
         preview_tree.configure(yscrollcommand=preview_scroll.set)
-        preview_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, pady=(5, 0))
-        preview_scroll.pack(side=tk.LEFT, fill=tk.Y, pady=(5, 0))
+        preview_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, pady=(8, 0))
+        preview_scroll.pack(side=tk.LEFT, fill=tk.Y, pady=(8, 0))
 
         def run_preview():
             preview_tree.delete(*preview_tree.get_children())
@@ -354,8 +356,8 @@ class FreewordTabMixin:
                         station,
                         program.get('date', ''),
                         f"{program.get('start', '')}-{program.get('end', '')}",
-                        program.get('title', ''),
-                        program.get('pfm', ''),
+                        guide_text.clean(program.get('title', '')),
+                        guide_text.clean(program.get('pfm', '')),
                         reason or '',
                     ),
                     tags=("excluded",) if reason else ()
@@ -392,10 +394,5 @@ class FreewordTabMixin:
             if freeword.get('enabled', True):
                 self._rescan_freewords_against_cache([freeword])
 
-        button_frame = ttk.Frame(frame)
-        button_frame.grid(row=row, column=0, columnspan=2, pady=(12, 0))
-        ttk.Button(button_frame, text="保存", command=on_save).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="キャンセル", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
-
-        self._center_dialog_over_parent(dialog)
-        dialog.deiconify()
+        self._add_dialog_buttons(buttons, "保存", on_save, dialog.destroy)
+        self._show_dialog(dialog)

@@ -274,6 +274,7 @@ class TopBarMixin:
 
         self._tab_frames = {}
         self._tab_widgets = {}
+        self._tab_badges = {}
         for key, label in TABS:
             frame = ttk.Frame(notebook)
             notebook.add(frame, text=label)
@@ -285,9 +286,12 @@ class TopBarMixin:
             text.pack(side=tk.TOP)
             line = ttk.Frame(cell, style="TabLine.TFrame", height=3)
             line.pack(side=tk.TOP, fill=tk.X, padx=4)
-            for widget in (cell, text):
+            # 更新があったことを示す小さな印（お知らせタブで使う）
+            badge = ttk.Label(cell, text="●", style="TabBadge.TLabel")
+            for widget in (cell, text, badge):
                 widget.bind("<Button-1>", lambda e, k=key: self.select_tab(k))
             self._tab_widgets[key] = (text, line)
+            self._tab_badges[key] = badge
 
         self.setup_schedule_tab(self._tab_frames["schedule"])
         self.setup_reservation_tab(self._tab_frames["reservation"])
@@ -303,6 +307,17 @@ class TopBarMixin:
             on = name == key
             text.configure(style="TabOn.TLabel" if on else "Tab.TLabel")
             line.configure(style="TabLineOn.TFrame" if on else "TabLine.TFrame")
+        if key == "notice" and hasattr(self, '_notice_hash'):
+            self._mark_notice_seen()
+
+    def _set_tab_badge(self, key, visible):
+        badge = self._tab_badges.get(key)
+        if badge is None:
+            return
+        if visible:
+            badge.place(in_=self._tab_widgets[key][0], relx=1.0, x=-14, y=7)
+        else:
+            badge.place_forget()
 
     # ---- ステータス行 ----
 

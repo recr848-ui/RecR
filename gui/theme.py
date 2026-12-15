@@ -33,6 +33,7 @@ _THEMES = {
         "radiru_outline": "#137a4b",
         "radiru_mark_fill": "#e3f3ea",
         "link": "#1d5bd6",
+        "scrim": "#000000",         # ダイアログの後ろを暗くする幕
         # フォント
         "font": "Yu Gothic UI",
         "head_font": "Yu Gothic UI",
@@ -56,6 +57,7 @@ _THEMES = {
         "radiru_outline": "#2f6b3a",
         "radiru_mark_fill": "#e2e8d6",
         "link": "#1f4e79",
+        "scrim": "#1a120c",
         "font": "Yu Gothic UI",
         "head_font": "Yu Mincho",
     },
@@ -81,6 +83,7 @@ METER = {
 TRAY = {"idle": "#3a6ea5", "recording": "#c1392b", "hole": "#ffffff"}
 
 BASE_FONT_SIZE = 10
+SCRIM_ALPHA = 0.35  # ダイアログの後ろの幕の濃さ（0〜1）
 
 
 def normalize_name(name):
@@ -200,6 +203,22 @@ def _apply_frame_styles(style, c, body, head):
     style.configure("Popup.TRadiobutton", background=c["panel"])
     style.map("Popup.TRadiobutton", background=[("active", c["panel"])])
     style.configure("Chip.TButton", padding=(8, 2))
+    # ダイアログ（パネル色の上に置く部品）
+    style.configure("Dialog.TFrame", background=c["panel"])
+    style.configure("Dialog.TLabel", background=c["panel"], foreground=c["fg"])
+    style.configure("DialogSub.TLabel", background=c["panel"], foreground=c["sub"], font=(body, size - 1))
+    style.configure("DialogHead.TLabel", background=c["panel"], foreground=c["fg"],
+                    font=(head, size + 4, "bold"))
+    style.configure("DialogSection.TLabel", background=c["panel"], foreground=c["fg"],
+                    font=(head, size + 1, "bold"))
+    style.configure("DialogLine.TFrame", background=c["line"])
+    for widget in ("TCheckbutton", "TRadiobutton"):
+        style.configure(f"Dialog.{widget}", background=c["panel"], focuscolor=c["panel"])
+        style.map(f"Dialog.{widget}", background=[("active", c["panel"])])
+    style.configure("Calendar.TButton", padding=(2, 3), width=3, anchor="center")
+    style.configure("CalendarToday.TButton", padding=(2, 3), width=3, anchor="center",
+                    font=(body, size, "bold"), foreground=c["accent"])
+    style.configure("Calendar.Accent.TButton", padding=(2, 3), width=3, anchor="center")
     style.configure("Wide.Accent.TButton", padding=(10, 8))
     # 番組表の「今週／次の週／過去7日」。選んでいるものを塗る
     style.configure(
@@ -365,6 +384,9 @@ def apply(root, name):
         font=(body, BASE_FONT_SIZE, "bold"),
     )
     style.map("Treeview.Heading", background=[("active", c["sel"])])
+    # ダイアログの中の一覧は、行を詰めて高さを抑える
+    style.configure("Compact.Treeview", rowheight=24)
+    style.configure("Compact.Treeview.Heading", padding=(6, 3))
 
     style.configure(
         "TScrollbar", background=c["line"], troughcolor=c["bg"], bordercolor=c["bg"],

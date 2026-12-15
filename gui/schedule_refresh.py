@@ -24,14 +24,7 @@ class ScheduleRefreshMixin:
             (tk.Toplevel, tk.StringVar, ttk.Progressbar, threading.Event)
         """
         cancel_event = threading.Event()
-        dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
-        dialog.title(title)
-        dialog.transient(self.root)
-        dialog.resizable(False, False)
-
-        frame = ttk.Frame(dialog, padding=20)
-        frame.pack(fill=tk.BOTH, expand=True)
+        dialog, frame, buttons = self._create_dialog(title, title, modal=False)
 
         progress_var = tk.StringVar(value="準備中...")
         ttk.Label(frame, textvariable=progress_var, justify=tk.LEFT, width=42).pack(
@@ -39,19 +32,18 @@ class ScheduleRefreshMixin:
         )
 
         progressbar = ttk.Progressbar(frame, mode='determinate', length=300)
-        progressbar.pack(fill=tk.X, pady=(0, 15))
+        progressbar.pack(fill=tk.X)
 
         def on_cancel():
             cancel_event.set()
             cancel_button.configure(state='disabled', text="キャンセル中...")
 
-        cancel_button = ttk.Button(frame, text="キャンセル", command=on_cancel)
-        cancel_button.pack()
+        cancel_button = ttk.Button(buttons, text="キャンセル", command=on_cancel)
+        cancel_button.pack(side=tk.RIGHT)
 
         dialog.protocol("WM_DELETE_WINDOW", on_cancel)
 
-        self._center_dialog_over_parent(dialog)
-        dialog.deiconify()
+        self._show_dialog(dialog)
         dialog.grab_set()
 
         return dialog, progress_var, progressbar, cancel_event
