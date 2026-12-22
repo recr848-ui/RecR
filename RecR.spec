@@ -15,6 +15,14 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# sounddevice は64bit版の libportaudio64bit.dll だけを使う。32bit版・ARM版と、
+# Steinberg の ASIO を組み込んだ版（*-asio.dll。環境変数 SD_ENABLE_ASIO のときだけ使う）は入れない
+a.binaries = [
+    b for b in a.binaries
+    if not ('portaudio-binaries' in b[0]
+            and not b[0].replace('\\', '/').endswith('/libportaudio64bit.dll'))
+]
+a.datas = [d for d in a.datas if not d[0].endswith('libportaudio.dylib')]
 pyz = PYZ(a.pure)
 
 exe = EXE(

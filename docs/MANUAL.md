@@ -267,6 +267,7 @@ RecR のバージョン表記は以下の箇所に手入力しています。リ
    - [`docs/MANUAL.md`](../docs/MANUAL.md) の1行目の見出し `# RecR 操作マニュアル (VerX.XX)` を新バージョンに更新
    - 変更点があれば、対応するメニュー・タブの説明も合わせて更新（メニュー項目の追加など、UI変更を伴う場合は必須）
    - 必要に応じて [`README.md`](../README.md) 末尾の「注記」セクション（Verの記載）も更新
+   - 依存ライブラリを足した・版を上げたときは、`venv/Scripts/python.exe tools/make_third_party_notices.py` で [`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt)（exe に組み込んだソフトウェアのライセンス一覧）を作り直す。新しいライブラリは、スクリプトの一覧と README の「ライセンス」にも足す
 4. **リリースコミットを作成する**
    - コミットメッセージは `Release vX.XX: <変更点の要約>` の形式にする（例: `Release v1.20α5: startup schedule refresh no longer stalls`）
 5. **実行ファイルをビルドし、動作確認する**
@@ -286,9 +287,10 @@ RecR のバージョン表記は以下の箇所に手入力しています。リ
    gh release create vX.XX --title vX.XX --notes-file <NOTICE.mdの該当節を書き出したファイル>
    ```
    試験版は `--title "v1.20α" --prerelease` を付けます。
-   続けて、ビルドした exe を zip にしてリリースに添付します（v1.21 から。試験版も同じ）。
+   続けて、ビルドした exe を zip にしてリリースに添付します（v1.21 から。試験版も同じ）。zip には exe と一緒に、ライセンスの文書（`LICENSE` を `LICENSE.txt` にしたものと `THIRD-PARTY-NOTICES.txt`）を入れます（v1.30 から）。
    ```powershell
-   Compress-Archive -Path dist\RecR.exe -DestinationPath RecR-vX.XX.zip -Force
+   Copy-Item LICENSE dist\LICENSE.txt; Copy-Item THIRD-PARTY-NOTICES.txt dist\
+   Compress-Archive -Path dist\RecR.exe, dist\LICENSE.txt, dist\THIRD-PARTY-NOTICES.txt -DestinationPath RecR-vX.XX.zip -Force
    Get-FileHash RecR-vX.XX.zip, dist\RecR.exe -Algorithm SHA256
    gh release upload vX.XX RecR-vX.XX.zip
    ```

@@ -139,13 +139,20 @@ venv/Scripts/python.exe -m PyInstaller RecR.spec --noconfirm
 
 ## ライセンス
 
-MIT License。詳細は [LICENSE](LICENSE) を参照してください。
+RecR のソースコードは MIT License です。詳細は [LICENSE](LICENSE) を参照してください。
 
-実行ファイルには、次のライブラリを LGPL のもとで同梱しています（いずれも DLL のまま組み込んでいます）。
-ソースと、RecR用のビルド設定は [tools/minimal-ffmpeg/](tools/minimal-ffmpeg/) にあります。
+配布している `RecR.exe` には、GPL 2.0 以降の [mutagen](https://github.com/quodlibet/mutagen)（録音ファイルのタグ・チャプターの読み書き）を組み込んでいます。
+そのため、`RecR.exe` 全体としては GNU General Public License バージョン2以降の条件で配布します。ソースコードはこのリポジトリで公開しています。
 
-- [FFmpeg](https://ffmpeg.org/) 8.1.2（LGPL 2.1 以降。GPL の部品は含みません）
-- [LAME](https://lame.sourceforge.io/)（LGPL 2.0 以降）、[mpg123](https://www.mpg123.de/)（LGPL 2.1）
+`RecR.exe` には、ほかに次のものを LGPL のもとで組み込んでいます。
+
+- [pystray](https://github.com/moses-palmer/pystray) 0.19.5（LGPL 3.0。タスクトレイのアイコン）
+- [FFmpeg](https://ffmpeg.org/) 8.1.2（LGPL 2.1 以降。GPL の部品は含みません）、[LAME](https://lame.sourceforge.io/)（LGPL 2.0 以降）、[mpg123](https://www.mpg123.de/)（LGPL 2.1）
+  - いずれも DLL のまま `RecR.exe` に入れてあり、起動時に一時フォルダへ展開して読み込みます。差し替える場合は、[実行ファイルのビルド](#実行ファイルのビルド) の手順で作り直してください
+  - FFmpeg のソースと、RecR用のビルド設定は [tools/minimal-ffmpeg/](tools/minimal-ffmpeg/) にあります
+
+このほかの組み込んでいるもの（Python、NumPy、Pillow、PyAV、sounddevice・PortAudio、requests など）と、すべてのライセンスの本文は [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) にまとめています。配布している zip にも、`LICENSE.txt` と一緒に入れています。
+`THIRD-PARTY-NOTICES.txt` は `venv/Scripts/python.exe tools/make_third_party_notices.py` で作り直せます（依存ライブラリを足したり版を上げたりしたとき）。
 
 ## 免責事項
 
