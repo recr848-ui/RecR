@@ -11,6 +11,8 @@ import threading
 import time
 import webbrowser
 
+from gui import guide_text
+
 from PIL import Image, ImageTk
 
 logger = logging.getLogger(__name__)
@@ -23,62 +25,47 @@ _URL_PATTERN = re.compile(r'https?://[^\s"\'<>]+')
 class ScheduleTabMixin:
     def setup_schedule_tab(self, parent):
         """「番組表」タブのUIをセットアップ（縦軸=時刻のラテ欄風グリッドで表示）"""
-        # 操作フレーム
-        control_frame = ttk.Frame(parent, padding=10)
+        # 操作行：番組表を更新／今週／次の週／過去7日 … エリア・文字・検索欄
+        control_frame = ttk.Frame(parent, padding=(16, 10, 16, 6))
         control_frame.pack(fill=tk.X)
+        self._schedule_control_frame = control_frame
 
-        ttk.Label(control_frame, text="ステーション：").pack(side=tk.LEFT)
-        station_combo = ttk.Combobox(
-            control_frame,
-            textvariable=self.schedule_station_var,
-            values=self.manager.get_stations(),
-            state="readonly",
-            width=14
-        )
-        station_combo.pack(side=tk.LEFT, padx=5)
-        station_combo.bind("<<ComboboxSelected>>", self.on_schedule_station_changed)
-        self.schedule_station_combo = station_combo
-
-        self.area_label = ttk.Label(control_frame, text=self._area_label_text(), foreground="gray30")
-        self.area_label.pack(side=tk.LEFT, padx=(15, 0))
-
-        ttk.Button(
-            control_frame,
-            text="番組表を取得",
-            command=self.load_schedule
-        ).pack(side=tk.LEFT, padx=5)
-
-        ttk.Radiobutton(
-            control_frame, text="番組表", variable=self.schedule_mode_var,
-            value="upcoming", command=self.on_schedule_mode_changed
-        ).pack(side=tk.LEFT, padx=(15, 0))
-        ttk.Radiobutton(
-            control_frame, text="過去7日間（タイムフリー）", variable=self.schedule_mode_var,
-            value="timefree", command=self.on_schedule_mode_changed
-        ).pack(side=tk.LEFT, padx=(5, 0))
-
-        ttk.Label(control_frame, text="文字サイズ：").pack(side=tk.LEFT, padx=(15, 0))
-        for value, label in (('small', '小'), ('medium', '中'), ('large', '大')):
+        ttk.Button(control_frame, text="番組表を更新", command=self.load_schedule).pack(side=tk.LEFT)
+        # 表示する週・モード。「今週」「次の週」は番組表、「過去7日」はタイムフリー
+        self._schedule_week_offset = 0
+        self.schedule_view_var = tk.StringVar(value='week0')
+        for value, label in (('week0', "今週"), ('week1', "次の週"), ('timefree', "過去7日（タイムフリー）")):
             ttk.Radiobutton(
-                control_frame, text=label, variable=self.schedule_font_size_var,
-                value=value, command=self._on_schedule_font_size_changed
-            ).pack(side=tk.LEFT)
+                control_frame, text=label, value=value, variable=self.schedule_view_var,
+                style="Toggle.Toolbutton", command=self._on_schedule_view_changed
+            ).pack(side=tk.LEFT, padx=(8, 0))
 
-        self.search_toggle_button = ttk.Button(
-            control_frame,
-            text="検索 ▼",
-            command=self.toggle_search_panel
+        self.guide_search_var = tk.StringVar()
+        self.guide_search_entry = ttk.Entry(control_frame, textvariable=self.guide_search_var, width=24)
+        self.guide_search_entry.pack(side=tk.RIGHT, ipady=2)
+        self.guide_search_entry.bind("<Return>", lambda e: self._on_guide_search_enter())
+        self._setup_search_placeholder()
+
+        self.schedule_font_label_var = tk.StringVar(value=self.FONT_SIZE_LABELS[self.schedule_font_size_var.get()])
+        font_combo = ttk.Combobox(
+            control_frame, textvariable=self.schedule_font_label_var, state="readonly", width=4,
+            values=list(self.FONT_SIZE_LABELS.values())
         )
-        self.search_toggle_button.pack(side=tk.LEFT, padx=5)
+        font_combo.pack(side=tk.RIGHT, padx=(6, 12))
+        font_combo.bind("<<ComboboxSelected>>", self._on_font_label_selected)
+        self.schedule_font_combo = font_combo
+        ttk.Label(control_frame, text="文字", style="Sub.TLabel").pack(side=tk.RIGHT)
+        self.area_label = ttk.Label(control_frame, text=self._area_label_text(), style="Sub.TLabel")
+        self.area_label.pack(side=tk.RIGHT, padx=(0, 12))
 
-        # 検索パネル（トグルで表示/非表示）
-        self.search_panel = ttk.Frame(parent, padding=10)
+        # 検索画面（右上の検索欄で Enter を押すと、番組表の場所に出す）
+        self.search_panel = ttk.Frame(parent, padding=(16, 4, 16, 12))
         self._search_panel_visible = False
         self.setup_search_panel(self.search_panel)
 
         # グリッド表示エリア: 上に日付ラベル（固定）、下に時刻グリッド（縦スクロール）
         grid_container = ttk.Frame(parent)
-        grid_container.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+        grid_container.pack(fill=tk.BOTH, expand=True, padx=(16, 4), pady=(0, 4))
         self._grid_container = grid_container
 
         self.day_header_frame = tk.Frame(
@@ -102,6 +89,10 @@ class ScheduleTabMixin:
         self.schedule_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         v_scroll.pack(side=tk.LEFT, fill=tk.Y)
 
+        # 7日分の列はウィンドウ幅いっぱいに広げるので、幅が変わったら描き直す
+        self._schedule_drawn_width = None
+        self._schedule_resize_job = None
+        self.schedule_canvas.bind("<Configure>", self._on_schedule_canvas_resized, add="+")
         self.schedule_canvas.bind(
             "<MouseWheel>",
             lambda e: self.schedule_canvas.yview_scroll(int(-e.delta / 120), "units")
@@ -134,11 +125,11 @@ class ScheduleTabMixin:
         )
 
         self._tooltip = None
-        self.schedule_title_font = tkfont.Font(family="Yu Gothic UI", size=self.SCHEDULE_BASE_TITLE_SIZE)
+        self.schedule_title_font = tkfont.Font(family=self.colors["font"], size=self.SCHEDULE_BASE_TITLE_SIZE)
         self.schedule_title_link_font = tkfont.Font(
-            family="Yu Gothic UI", size=self.SCHEDULE_BASE_TITLE_SIZE, underline=1
+            family=self.colors["font"], size=self.SCHEDULE_BASE_TITLE_SIZE, underline=1
         )
-        self.schedule_desc_font = tkfont.Font(family="Yu Gothic UI", size=self.SCHEDULE_BASE_DESC_SIZE)
+        self.schedule_desc_font = tkfont.Font(family=self.colors["font"], size=self.SCHEDULE_BASE_DESC_SIZE)
         self._apply_schedule_font_size()
         self._image_cache = {}
         self._wrap_cache = {}
@@ -151,10 +142,20 @@ class ScheduleTabMixin:
         self._radiru_episode_cache = {}
 
     def _jump_to_program(self, station, program):
-        """検索結果クリック時: 対象局に切り替え、該当番組までスクロールして強調表示"""
+        """検索結果を選んだとき: 検索を閉じ、その局・その週の番組表に切り替えて番組を強調表示"""
+        if self._search_panel_visible:
+            self.close_search()
+        week = 0
+        date_iso = program.get('date_iso')
+        if date_iso:
+            days_ahead = (datetime.strptime(date_iso, "%Y-%m-%d").date() - datetime.now().date()).days
+            week = 1 if days_ahead >= self.SCHEDULE_DAYS_PER_VIEW else 0
+        self.schedule_view_var.set(f'week{week}')
+        self._schedule_week_offset = week
+        self.schedule_mode_var.set('upcoming')
         if self.schedule_station_var.get() != station:
             self.schedule_station_var.set(station)
-            self.load_schedule_for_current_station()
+        self.load_schedule_for_current_station()
         self.root.after(50, lambda: self._highlight_program(program))
 
     def _highlight_program(self, program):
@@ -177,7 +178,7 @@ class ScheduleTabMixin:
 
         original_outline = self.schedule_canvas.itemcget(rect, 'outline')
         original_width = self.schedule_canvas.itemcget(rect, 'width')
-        self.schedule_canvas.itemconfig(rect, outline="#ff2222", width=4)
+        self.schedule_canvas.itemconfig(rect, outline=self._get_schedule_colors()["highlight"], width=4)
         self._highlight_reset_job = self.root.after(
             self.HIGHLIGHT_DURATION_MS,
             lambda: self.schedule_canvas.itemconfig(
@@ -202,7 +203,7 @@ class ScheduleTabMixin:
         self.schedule_canvas.yview_moveto(target_frac)
 
     def on_schedule_station_changed(self, event=None):
-        """番組表タブのステーション切り替え時: 番組表を切り替え先のステーションのものに更新"""
+        """上部バーで局を変えたとき: 番組表をその局のものに更新"""
         if self.schedule_mode_var.get() == 'timefree':
             self.load_timefree_schedule_for_current_station()
         else:
@@ -283,8 +284,11 @@ class ScheduleTabMixin:
         self.display_schedule(programs, mode='timefree')
 
     def load_schedule(self):
-        """「番組表を取得」ボタン: 選択中のステーションの番組表を取得してキャッシュ更新し表示"""
+        """「番組表を更新」ボタン: 選択中の局の番組表を取得してキャッシュ更新し表示"""
         station = self.schedule_station_var.get()
+        if self.schedule_mode_var.get() == 'timefree':
+            self.schedule_view_var.set('week0')
+            self._schedule_week_offset = 0
         self.schedule_mode_var.set('upcoming')
         self._set_app_busy(True)
         try:
@@ -385,13 +389,59 @@ class ScheduleTabMixin:
                 return match.group(0).rstrip('.,)、。」』')
         return None
 
+    # 番組表に並べる日数（今週・次の週・過去7日とも7列）
+    SCHEDULE_DAYS_PER_VIEW = 7
+    # 列の最小幅。ウィンドウが狭いときはこれより狭くしない
+    SCHEDULE_MIN_COLUMN_WIDTH = 110
+    # 番組の枠の角の丸み
+    SCHEDULE_CORNER_RADIUS = 6
+    WEEKDAY_LABELS = "月火水木金土日"
+
+    def _schedule_view_dates(self, mode):
+        """今の表示で並べる7日分の日付（左が古い日）"""
+        today = datetime.now().date()
+        if mode == 'timefree':
+            first = today - timedelta(days=self.SCHEDULE_DAYS_PER_VIEW - 1)
+        else:
+            first = today + timedelta(days=self.SCHEDULE_DAYS_PER_VIEW * self._schedule_week_offset)
+        return [first + timedelta(days=i) for i in range(self.SCHEDULE_DAYS_PER_VIEW)]
+
+    def _date_label(self, day):
+        return f"{day.month}/{day.day}({self.WEEKDAY_LABELS[day.weekday()]})"
+
+    def _schedule_column_width(self):
+        width = self.schedule_canvas.winfo_width()
+        usable = width - self.TIME_LABEL_WIDTH - 2
+        return max(self.SCHEDULE_MIN_COLUMN_WIDTH, usable // self.SCHEDULE_DAYS_PER_VIEW)
+
+    def _on_schedule_canvas_resized(self, event):
+        """ウィンドウ幅が変わったら、少し待ってから列幅を合わせて描き直す"""
+        if event.width == self._schedule_drawn_width:
+            return
+        if self._schedule_resize_job:
+            self.root.after_cancel(self._schedule_resize_job)
+        self._schedule_resize_job = self.root.after(120, self._redraw_schedule_for_width)
+
+    def _redraw_schedule_for_width(self):
+        self._schedule_resize_job = None
+        if self.schedule_canvas.winfo_width() != self._schedule_drawn_width:
+            self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
+
+    def _round_rect(self, x1, y1, x2, y2, **kwargs):
+        """角の丸い四角（番組の枠）。outline や width は普通の四角と同じように変えられる"""
+        r = min(self.SCHEDULE_CORNER_RADIUS, (x2 - x1) / 2, (y2 - y1) / 2)
+        points = [
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
+            x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        ]
+        return self.schedule_canvas.create_polygon(points, smooth=True, splinesteps=6, **kwargs)
+
     def display_schedule(self, programs, mode='upcoming'):
-        """番組表データを、縦軸=時刻のグリッド（ラテ欄風）で表示
+        """番組表データを、縦軸=時刻のグリッド（ラテ欄風）で7日分表示する
 
         Args:
-            mode (str): 'upcoming'（通常の番組表、当日以降のみ表示）または
-                'timefree'（過去7日間モード、当日を含む過去分のみ表示し、
-                全番組を放送済みスタイルで表示、ダブルクリックでタイムフリー取得）
+            mode (str): 'upcoming'（今週・次の週。_schedule_week_offset で選ぶ）または
+                'timefree'（今日を含む過去7日。ダブルクリックでタイムフリー取得）
         """
         self._current_programs = programs
         colors = self._get_schedule_colors()
@@ -402,13 +452,15 @@ class ScheduleTabMixin:
         self._program_canvas_items = {}
         self._schedule_item_programs = {}
         self._schedule_item_urls = {}
+        self._radiru_marks = {}
         self._schedule_display_mode = mode
         # 前回の描画に対する聴き逃しの配信確認が残っていても、結果を反映させない
         self._radiru_check_generation += 1
+        self._update_schedule_legend(mode)
 
         today_iso = datetime.now().strftime("%Y-%m-%d")
         if mode == 'timefree':
-            # 過去7日間モード: 今日を含む過去7日分のみ表示する
+            # 過去7日間モード: 今日を含む過去分のみ
             cutoff_iso = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
             programs = [
                 p for p in programs
@@ -416,25 +468,22 @@ class ScheduleTabMixin:
             ]
         else:
             # 当日より前の日は表示しない（キャッシュが古い場合に過去の日付が残るのを防ぐ）
-            # date_iso を持たない古いキャッシュデータはそのまま表示する
             programs = [
                 p for p in programs
                 if p.get('date_iso') is None or p['date_iso'] >= today_iso
             ]
 
-        # 日付ごとにグループ化
-        days = {}
+        view_dates = self._schedule_view_dates(mode)
+        by_date = {day.isoformat(): [] for day in view_dates}
         for program in programs:
-            days.setdefault(program['date'], []).append(program)
+            if program.get('date_iso') in by_date:
+                by_date[program['date_iso']].append(program)
 
-        # 列は日付の古い順（左が過去、右が現在/未来）に並べる。通常モードは
-        # 取得順が既にその順（今日→未来）だが、タイムフリーは取得順が
-        # 「今日→過去」のため、date_isoで明示的に並べ替えないと左右が逆になる
-        days = dict(sorted(days.items(), key=lambda kv: kv[1][0].get('date_iso') or ''))
-
-        num_cols = max(len(days), 1)
+        col_width = self._schedule_column_width()
+        self._schedule_drawn_width = canvas.winfo_width()
+        num_cols = len(view_dates)
         grid_height = int(24 * 60 * self.PIXELS_PER_MINUTE)
-        grid_width = self.TIME_LABEL_WIDTH + num_cols * self.DAY_COLUMN_WIDTH
+        grid_width = self.TIME_LABEL_WIDTH + num_cols * col_width
         canvas.configure(scrollregion=(0, 0, grid_width, grid_height))
         self._schedule_grid_height = grid_height
 
@@ -445,12 +494,12 @@ class ScheduleTabMixin:
             canvas.create_line(self.TIME_LABEL_WIDTH, y, grid_width, y, fill=colors['hour_line'])
             canvas.create_text(
                 4, y + 2, text=f"{label_hour:02d}:00",
-                anchor=tk.NW, font=("Yu Gothic UI", self._schedule_hour_label_size),
+                anchor=tk.NW, font=(self.colors["font"], self._schedule_hour_label_size),
                 fill=colors['time_label']
             )
 
         # 日付ヘッダー側に時刻ラベル分の幅を合わせるスペーサー
-        spacer = tk.Frame(self.day_header_frame, width=self.TIME_LABEL_WIDTH)
+        spacer = tk.Frame(self.day_header_frame, width=self.TIME_LABEL_WIDTH, background=colors['bg'])
         spacer.pack(side=tk.LEFT, fill=tk.Y)
         spacer.pack_propagate(False)
 
@@ -461,16 +510,23 @@ class ScheduleTabMixin:
             message = (
                 "この局のタイムフリー番組表がありません。\n局を選び直すか表示モードを切り替えると取得を確認します"
                 if mode == 'timefree' else
-                "番組表がありません。「番組表を一括更新」または局を選び直すと取得を確認します"
+                "番組表がありません。「番組表を更新」または局を選び直すと取得を確認します"
             )
+        elif not any(by_date.values()):
+            message = "この週の番組表はまだありません（取得した日数より先の週です）"
+        else:
+            message = None
+        if message:
             canvas.create_text(
                 self.TIME_LABEL_WIDTH + 20, 80,
                 text=message, anchor=tk.NW, justify=tk.LEFT,
-                font=("Yu Gothic UI", 10), fill=colors['desc']
+                font=(self.colors["font"], 10), fill=colors['desc']
             )
 
         now = datetime.now()
         now_minutes = self._minutes_from_day_start(now.strftime("%H:%M"))
+        # radikoの放送日は朝5時に切り替わるので、0〜4時台は前の日の列に現在時刻の線を引く
+        broadcast_today = (now - timedelta(hours=5)).date().isoformat()
 
         station = self.schedule_station_var.get()
         # NHK局のタイムフリー表示中のみ、番組ごとにNHK聴き逃しインデックスとの
@@ -487,33 +543,39 @@ class ScheduleTabMixin:
         # 番組名がインデックスに載っている枠（rect, インデックスのエントリ, 放送枠）。
         # 描画後にバックグラウンドで回ごとの配信有無を確かめる
         radiru_checks = []
+        inset = 3
 
-        for col, (date_label, day_programs) in enumerate(days.items()):
-            col_left = self.TIME_LABEL_WIDTH + col * self.DAY_COLUMN_WIDTH
-            canvas.create_line(col_left, 0, col_left, grid_height, fill=colors['day_line'])
+        for col, day in enumerate(view_dates):
+            day_iso = day.isoformat()
+            day_programs = by_date[day_iso]
+            col_left = self.TIME_LABEL_WIDTH + col * col_width
+            is_today_col = day_iso == today_iso
 
-            header_cell = tk.Frame(self.day_header_frame, width=self.DAY_COLUMN_WIDTH)
+            header_cell = tk.Frame(self.day_header_frame, width=col_width, background=colors['bg'])
             header_cell.pack(side=tk.LEFT, fill=tk.Y)
             header_cell.pack_propagate(False)
+            date_label = day_programs[0]['date'] if day_programs and day_programs[0].get('date') else self._date_label(day)
             ttk.Label(
-                header_cell, text=date_label,
-                font=("Yu Gothic UI", self._schedule_date_header_size, "bold"),
-                anchor=tk.W, padding=(4, 0)
+                header_cell, text=date_label, anchor=tk.CENTER,
+                font=(self.colors["font"], self._schedule_date_header_size, "bold"),
+                foreground=colors['today'] if is_today_col else colors['title'],
+                background=colors['bg'],
             ).pack(expand=True, fill=tk.BOTH)
-
-            # 当日の列かどうか（当日の列内のみ、終了済み番組をグレーアウトする）
-            is_today_col = bool(day_programs) and day_programs[0].get('date_iso') == today_iso
+            # 今日の列は見出しの下に線を引いて目立たせる
+            tk.Frame(
+                header_cell, height=3, background=colors['today'] if is_today_col else colors['bg']
+            ).pack(side=tk.BOTTOM, fill=tk.X, padx=inset)
 
             for program in day_programs:
                 start_minutes = self._minutes_from_day_start(program['start'])
                 end_minutes = self._minutes_from_day_start(program['end'], is_end=True)
-                y1 = start_minutes * self.PIXELS_PER_MINUTE
-                y2 = end_minutes * self.PIXELS_PER_MINUTE
+                y1 = start_minutes * self.PIXELS_PER_MINUTE + 1
+                y2 = end_minutes * self.PIXELS_PER_MINUTE - 1
                 if y2 <= y1:
                     y2 = y1 + 2
 
-                x1 = col_left + 2
-                x2 = col_left + self.DAY_COLUMN_WIDTH - 2
+                x1 = col_left + inset
+                x2 = col_left + col_width - inset
 
                 # タイムフリーモードでも、当日分は放送前の番組が含まれ得る。
                 # 放送前の番組はまだradiko側にタイムフリー音声が存在せず、
@@ -545,14 +607,15 @@ class ScheduleTabMixin:
                 outline_width = 2 if is_reserved else 1
                 if is_reserved:
                     outline_color = colors['reserved_outline']
+                    fill_color = colors['reserved_fill']
 
                 # NHK局のタイムフリー表示: NHK聴き逃しインデックスに番組名が
-                # 登録済みなら「ダウンロードできる見込みが高い」、未登録なら
-                # 「非対応か、まだインデックスに載っていない」として枠線で区別する。
+                # 登録済みなら「ダウンロードできる見込みが高い」として緑の枠と「聴」の印を付ける。
                 # 番組名が載っていても、再放送の枠（聴き逃しは本放送のみ）や
                 # 配信期限切れの回は取得できないため、描画後にバックグラウンドで
                 # 番組ごとのエピソード一覧を取得して回ごとに確かめ直す
                 # （_start_radiru_episode_check）
+                series_entry = None
                 if show_radiru_availability and not not_yet_aired:
                     air_start, air_end = self._program_air_window(program)
                     series_entry = self.radiru_manager.find_series_for_program(
@@ -566,14 +629,13 @@ class ScheduleTabMixin:
                     )
                     outline_width = 2 if available else 1
 
-                rect = canvas.create_rectangle(
+                rect = self._round_rect(
                     x1, y1, x2, y2, fill=fill_color, outline=outline_color, width=outline_width
                 )
                 items = [rect]
 
-                if show_radiru_availability and not not_yet_aired and series_entry is not None:
-                    if air_start is not None:
-                        radiru_checks.append((rect, series_entry, air_start, air_end))
+                if series_entry is not None and air_start is not None:
+                    radiru_checks.append((rect, series_entry, air_start, air_end))
 
                 lookup_key = (program.get('date_iso'), program.get('start'), program.get('title'))
                 self._program_canvas_items[lookup_key] = rect
@@ -582,11 +644,14 @@ class ScheduleTabMixin:
                 title_font = self.schedule_title_link_font if program_url else self.schedule_title_font
                 title_fill = colors['title_link'] if program_url else colors['title']
 
-                box_width = x2 - x1 - 6
+                box_width = x2 - x1 - 10
                 box_height = y2 - y1 - 4
                 title_line_height = title_font.metrics("linespace")
                 title_max_lines = max(1, int(box_height // title_line_height))
-                title_text = f"{program['start']} {program['title']}"
+                title = guide_text.clean(program.get('title'))
+                # 「聴」の印を描く場所は、全角1文字分の空白で空けておく
+                mark = "● " if is_reserved else ("　 " if series_entry is not None else "")
+                title_text = f"{program['start']} {mark}{title}"
                 title_lines = self._wrap_lines(
                     title_text, title_font, box_width, title_max_lines
                 )
@@ -597,13 +662,14 @@ class ScheduleTabMixin:
                 desc_line_height = self.schedule_desc_font.metrics("linespace")
                 desc_max_lines = int(remaining_height // desc_line_height)
                 desc_lines = self._wrap_lines(
-                    program.get('desc', ''), self.schedule_desc_font, box_width, desc_max_lines
+                    guide_text.clean(program.get('desc')), self.schedule_desc_font, box_width, desc_max_lines
                 )
 
-                text_y = y1 + 2
+                text_x = x1 + 5
+                text_y = y1 + 3
                 if title_lines:
                     title_item = canvas.create_text(
-                        x1 + 3, text_y,
+                        text_x, text_y,
                         text="\n".join(title_lines),
                         font=title_font,
                         justify=tk.LEFT,
@@ -614,11 +680,20 @@ class ScheduleTabMixin:
                     if program_url:
                         canvas.addtag_withtag(self.SCHEDULE_LINK_TAG, title_item)
                         self._schedule_item_urls[title_item] = program_url
+                    if series_entry is not None:
+                        mark_items = self._draw_radiru_mark(
+                            text_x + title_font.measure(f"{program['start']} "), text_y, title_font, colors
+                        )
+                        items.extend(mark_items)
+                        plain_lines = self._wrap_lines(
+                            f"{program['start']} {title}", title_font, box_width, title_max_lines
+                        )
+                        self._radiru_marks[rect] = (title_item, "\n".join(plain_lines), mark_items)
                     text_y += used_height + 2
 
                 if desc_lines:
                     desc_item = canvas.create_text(
-                        x1 + 3, text_y,
+                        text_x, text_y,
                         text="\n".join(desc_lines),
                         font=self.schedule_desc_font,
                         justify=tk.LEFT,
@@ -631,10 +706,93 @@ class ScheduleTabMixin:
                     canvas.addtag_withtag(self.SCHEDULE_PROGRAM_TAG, item)
                     self._schedule_item_programs[item] = program
 
-        right_edge = self.TIME_LABEL_WIDTH + num_cols * self.DAY_COLUMN_WIDTH
-        canvas.create_line(right_edge, 0, right_edge, grid_height, fill=colors['day_line'])
+            # 現在時刻の線（今週の、放送日が今日の列だけ）
+            if mode != 'timefree' and day_iso == broadcast_today:
+                y_now = now_minutes * self.PIXELS_PER_MINUTE
+                canvas.create_line(
+                    col_left + 1, y_now, col_left + col_width - 1, y_now,
+                    fill=colors['now_line'], width=2, tags=("now_line",)
+                )
 
         self._start_radiru_episode_check(radiru_checks)
+
+    def _draw_radiru_mark(self, x, y, font, colors):
+        """番組名の前に「聴」（聴き逃しで取得できる見込み）の小さな印を描く"""
+        size = font.metrics("linespace") - 2
+        box = self.schedule_canvas.create_rectangle(
+            x, y + 1, x + size, y + 1 + size, outline=colors['radiru_available_outline'],
+            fill=colors['radiru_mark_fill'], width=1
+        )
+        text = self.schedule_canvas.create_text(
+            x + size / 2, y + 1 + size / 2, text="聴", fill=colors['radiru_available_outline'],
+            font=(self.colors["font"], max(6, int(font.cget("size")) - 1), "bold")
+        )
+        return [box, text]
+
+    def _update_schedule_legend(self, mode):
+        """過去7日の表示中だけ、色の説明をステータス行に出す"""
+        label = getattr(self, 'legend_label', None)
+        if label is None:
+            return
+        # 番組表タブを開いているときだけ出す（ほかのタブには関係がないので）
+        if mode != 'timefree' or getattr(self, '_current_tab', 'schedule') != 'schedule':
+            label.config(text="")
+            return
+        text = "灰色系: 放送済み　赤系: 放送前"
+        if self._is_nhk_station(self.schedule_station_var.get()):
+            text += "　聴: 聴き逃しで取得可"
+        label.config(text=text)
+
+    # ---- 操作行 ----
+
+    FONT_SIZE_LABELS = {'small': '小', 'medium': '中', 'large': '大'}
+
+    def _on_font_label_selected(self, event=None):
+        labels = {label: value for value, label in self.FONT_SIZE_LABELS.items()}
+        self.schedule_font_size_var.set(labels[self.schedule_font_label_var.get()])
+        self._on_schedule_font_size_changed()
+
+    def _on_schedule_view_changed(self):
+        """「今週」「次の週」「過去7日」の切り替え"""
+        view = self.schedule_view_var.get()
+        if self._search_panel_visible:
+            self.close_search()
+        if view == 'timefree':
+            self.schedule_mode_var.set('timefree')
+        else:
+            self.schedule_mode_var.set('upcoming')
+            self._schedule_week_offset = 1 if view == 'week1' else 0
+        self.on_schedule_mode_changed()
+
+    SEARCH_PLACEHOLDER = "番組を検索"
+
+    def _setup_search_placeholder(self):
+        """検索欄が空のときは薄い字で「番組を検索」と出しておく"""
+        entry = self.guide_search_entry
+        self._search_placeholder_shown = False
+
+        def show(event=None):
+            if not self.guide_search_var.get():
+                self._search_placeholder_shown = True
+                self.guide_search_var.set(self.SEARCH_PLACEHOLDER)
+                entry.configure(style="Placeholder.TEntry")
+
+        def hide(event=None):
+            if self._search_placeholder_shown:
+                self._search_placeholder_shown = False
+                self.guide_search_var.set("")
+                entry.configure(style="TEntry")
+
+        entry.bind("<FocusIn>", hide, add="+")
+        entry.bind("<FocusOut>", show, add="+")
+        self._show_search_placeholder = show
+        show()
+
+    def _on_guide_search_enter(self):
+        keyword = "" if self._search_placeholder_shown else self.guide_search_var.get().strip()
+        if not keyword:
+            return
+        self.open_search(keyword)
 
     # NHK聴き逃しのエピソード一覧を使い回す時間（秒）。局の切替や表示モードの
     # 切替のたびに同じ番組を問い合わせ直さないため
@@ -696,6 +854,13 @@ class ScheduleTabMixin:
         outline = self._get_schedule_colors()['radiru_unavailable_outline']
         for rect in unavailable_rects:
             self.schedule_canvas.itemconfig(rect, outline=outline, width=1)
+            # 「聴」の印も外し、印のために空けていた場所を詰める
+            mark = self._radiru_marks.pop(rect, None)
+            if mark is not None:
+                title_item, plain_text, mark_items = mark
+                self.schedule_canvas.itemconfig(title_item, text=plain_text)
+                for item in mark_items:
+                    self.schedule_canvas.delete(item)
 
     def _schedule_item_under_pointer(self):
         """番組表キャンバス上で、いまマウスポインタの下にあるアイテムIDを返す（無ければNone）"""
@@ -733,7 +898,7 @@ class ScheduleTabMixin:
         if data:
             try:
                 image = Image.open(io.BytesIO(data))
-                image.thumbnail((100, 100))
+                image.thumbnail((self.TOOLTIP_WIDTH - 24, 160))
                 photo = ImageTk.PhotoImage(image)
             except Exception:
                 logger.exception(f"Error decoding image {url}")
@@ -746,37 +911,56 @@ class ScheduleTabMixin:
         self._image_cache[url] = photo
         return photo
 
-    def _show_tooltip(self, event, program):
-        """番組ブロックにマウスを乗せた時に詳細（画像・時刻・タイトル・概要）をポップアップ表示"""
-        self._hide_tooltip()
-        self._tooltip = tk.Toplevel(self.root)
-        self._tooltip.wm_overrideredirect(True)
-        self._tooltip.wm_geometry(f"+{event.x_root + 12}+{event.y_root + 12}")
+    TOOLTIP_WIDTH = 320
 
+    def _show_tooltip(self, event, program):
+        """番組の枠にマウスを乗せた時に、画像・時刻・番組名・概要を吹き出しで出す"""
+        self._hide_tooltip()
+        tooltip = tk.Toplevel(self.root)
+        tooltip.withdraw()
+        tooltip.wm_overrideredirect(True)
+        self._tooltip = tooltip
+
+        colors = self._get_schedule_colors()
+        font = self.colors["font"]
         frame = tk.Frame(
-            self._tooltip, background="#ffffe0", relief=tk.SOLID, borderwidth=1
+            tooltip, background=colors['tooltip_bg'], padx=12, pady=10,
+            highlightbackground=colors['tooltip_border'], highlightcolor=colors['tooltip_border'],
+            highlightthickness=1
         )
         frame.pack()
+        wrap = self.TOOLTIP_WIDTH - 24
 
         photo = self._get_program_image(program.get('img'))
         if photo:
-            image_label = tk.Label(frame, image=photo, background="#ffffe0")
+            image_label = tk.Label(frame, image=photo, background=colors['tooltip_bg'])
             image_label.image = photo  # ガベージコレクション防止のため参照を保持
-            image_label.pack(padx=4, pady=(4, 0))
+            image_label.pack(anchor=tk.W, pady=(0, 8))
 
-        text_lines = [f"{program['start']}-{program['end']}  {program['title']}"]
-        if program.get('desc'):
-            text_lines.append(program['desc'])
+        def line(text, fg, size=9, weight="normal"):
+            tk.Label(
+                frame, text=text, background=colors['tooltip_bg'], foreground=fg,
+                font=(font, size, weight), wraplength=wrap, justify=tk.LEFT, anchor=tk.W
+            ).pack(anchor=tk.W, fill=tk.X)
 
-        ttk.Label(
-            frame,
-            text="\n".join(text_lines),
-            background="#ffffe0",
-            padding=4,
-            font=("Yu Gothic UI", 9),
-            wraplength=260,
-            justify=tk.LEFT
-        ).pack()
+        line(f"{program['start']}-{program['end']}", colors['tooltip_time'], weight="bold")
+        line(guide_text.clean(program.get('title')), colors['title'], size=10, weight="bold")
+        desc = guide_text.clean(program.get('desc'), keep_breaks=True)
+        if desc:
+            line(desc, colors['title'])
+
+        # 画面の外にはみ出すときは、マウスの左側・上側に出す
+        tooltip.update_idletasks()
+        width, height = tooltip.winfo_reqwidth(), tooltip.winfo_reqheight()
+        x, y = event.x_root + 14, event.y_root + 14
+        right = self.root.winfo_vrootx() + self.root.winfo_screenwidth()
+        bottom = self.root.winfo_vrooty() + self.root.winfo_screenheight()
+        if x + width > right:
+            x = max(0, event.x_root - width - 14)
+        if y + height > bottom:
+            y = max(0, event.y_root - height - 14)
+        tooltip.wm_geometry(f"+{x}+{y}")
+        tooltip.deiconify()
 
     def _hide_tooltip(self):
         if self._tooltip is not None:

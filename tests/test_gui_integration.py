@@ -21,8 +21,8 @@ import tkinter as tk
 from datetime import datetime, timedelta
 from tkinter import messagebox, ttk
 
+import pystray
 import pytest
-import sv_ttk
 
 from utils.radiko_manager import RadikoManager
 from src.main import RecRApp
@@ -54,7 +54,6 @@ def _cancel_periodic_jobs(recr_app):
         "_radiru_refresh_check_job",
         "_eq_update_job",
         "_recording_watch_job",
-        "_rec_blink_job",
         "_area_check_job",
         "_disk_check_job",
     ):
@@ -102,9 +101,6 @@ def app(monkeypatch, tmp_path, shared_root):
     # 終了時にTkの後始末で固まる
     monkeypatch.setattr(RecRApp, "_refresh_stale_stations", lambda self: None)
     monkeypatch.setattr(RecRApp, "_start_radiru_index_refresh", lambda self: None)
-    # sv_ttkは同一プロセス内で複数回テーマを読み込むと
-    # 「Theme ... already exists」で落ちるため、テストでは適用自体をスキップする
-    monkeypatch.setattr(sv_ttk, "set_theme", lambda *a, **k: None)
     # quit_app()はTkウィンドウそのものを破棄するが、rootはモジュール内で
     # 使い回すため、実際の破棄はモジュール終了時のshared_rootに任せる
     monkeypatch.setattr(shared_root, "destroy", lambda: None)
@@ -233,14 +229,14 @@ def test_delete_finished_reservations_includes_timefree_downloaded_without_opt_i
 
 
 def test_menu_checkbutton_indicator_is_visible_against_menu_background(app):
-    """ダークテーマ時、メニューのチェック/ラジオ印（selectcolor）が背景色と
-    同化して見えなくならないこと（ライト・ダーク両方で背景と別の色であること）
+    """メニューのチェック/ラジオ印（selectcolor）が背景色と
+    同化して見えなくならないこと（モダン・レトロ両方で背景と別の色であること）
 
     実機で「ダークテーマにするとメニューのチェックがどこについているか分からない」
     という報告があったための回帰テスト。tk.MenuはttkテーマではなくOS既定色に
     依存するため、背景色とselectcolorを明示的に管理している
     """
-    for theme in ("light", "dark"):
+    for theme in ("modern", "retro"):
         app.theme_var.set(theme)
         app._on_theme_changed()
         assert app._menus, "メニューが1つも登録されていない"
@@ -364,15 +360,15 @@ def test_notice_text_colors_track_theme(app):
     """お知らせ欄（tk.Text）もメニューやCanvasと同様、テーマ切り替えで
     背景色が更新されること（同化して読めなくなる回帰を防ぐ）
     """
-    app.theme_var.set("light")
+    app.theme_var.set("modern")
     app._on_theme_changed()
-    light_bg = str(app.notice_text.cget("bg"))
+    modern_bg = str(app.notice_text.cget("bg"))
 
-    app.theme_var.set("dark")
+    app.theme_var.set("retro")
     app._on_theme_changed()
-    dark_bg = str(app.notice_text.cget("bg"))
+    retro_bg = str(app.notice_text.cget("bg"))
 
-    assert light_bg != dark_bg
+    assert modern_bg != retro_bg
 
 
 def test_schedule_font_size_levels_scale_fonts_and_grid_height(app):
@@ -657,11 +653,13 @@ def test_timefree_columns_ordered_oldest_to_newest_left_to_right(app):
         for w in cell.winfo_children()
         if w.winfo_class() == 'TLabel'
     ]
+    # 過去7日は、データのない日も含めて常に7列（右端が今日）
+    assert len(labels) == 7
     expected = [
         f"{(now - timedelta(days=offset)).month}/{(now - timedelta(days=offset)).day}"
         for offset in range(3, -1, -1)
     ]
-    assert labels == expected
+    assert labels[-4:] == expected
 
 
 def test_nhk_timefree_grays_out_slots_without_radiru_episode(app, monkeypatch):
@@ -874,8 +872,9 @@ def test_reservation_list_shows_overdue_unrun_and_merged_datetime(app, monkeypat
     assert rows['past']['status'] == "未実行"
     assert rows['future']['status'] == "待機中"
     assert rows['weekly']['status'] == "待機中"
-    assert rows['past']['schedule'] == f"{past} 21:05-21:55"
-    assert rows['weekly']['schedule'].endswith("曜日 21:05-21:55")
+    past_day = datetime.strptime(past, "%Y-%m-%d").date()
+    assert rows['past']['schedule'] == f"{app._date_label(past_day)} 21:05–21:55"
+    assert rows['weekly']['schedule'].startswith("毎週") and rows['weekly']['schedule'].endswith("曜 21:05–21:55")
     assert "time" not in tree["columns"]
 
 
@@ -888,10 +887,10 @@ def test_files_list_sorts_size_column_by_bytes(app, tmp_path):
 
     tree = app.files_tree
     app._sort_treeview_column(tree, "size", False)
-    assert [tree.set(item, "name") for item in tree.get_children("")] == ["c.mp3", "a.mp3", "b.mp3"]
+    assert [tree.set(item, "title") for item in tree.get_children("")] == ["c.mp3", "a.mp3", "b.mp3"]
 
     app._sort_treeview_column(tree, "size", True)
-    assert [tree.set(item, "name") for item in tree.get_children("")] == ["b.mp3", "a.mp3", "c.mp3"]
+    assert [tree.set(item, "title") for item in tree.get_children("")] == ["b.mp3", "a.mp3", "c.mp3"]
 
 
 def _old_file(path, size=1024):
@@ -909,7 +908,7 @@ def test_cm_chapter_button_queues_selected_m4a_or_all(app, monkeypatch, tmp_path
     (tmp_path / "recording.m4a").write_bytes(b"\0" * 1024)  # 更新されたばかり＝録音中かもしれない
     _old_file(tmp_path / ".a.cmtmp.m4a")  # 付けている途中の一時ファイルは一覧に出さない
     app._refresh_files_list()
-    assert ".a.cmtmp.m4a" not in [app.files_tree.set(i, "name") for i in app.files_tree.get_children("")]
+    assert ".a.cmtmp.m4a" not in [app.files_tree.set(i, "title") for i in app.files_tree.get_children("")]
     requested = []
     monkeypatch.setattr(app.cm_chapterer, "request", lambda path, reason: requested.append((path, reason)))
     monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: True)
@@ -1233,7 +1232,7 @@ def _add_due_tokyo_reservation(app):
 
 
 def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
-    app.recording_station_var.set("TBS")
+    app.schedule_station_var.set("TBS")
     app.search_station_vars["NHK-FM"].set(False)
     _move_to_fukuoka(app, monkeypatch)
 
@@ -1242,16 +1241,20 @@ def test_area_change_rebuilds_station_lists_and_area_label(app, monkeypatch):
 
     stations = list(FUKUOKA_STATIONS)
     assert "福岡県（JP40）" in app.area_label.cget("text")
-    for combo in (app.top_bar_station_combo, app.recording_station_combo, app.schedule_station_combo):
-        assert list(combo.cget("values")) == stations
+    assert list(app.station_combo.cget("values")) == stations
     assert list(app.search_station_vars) == stations
     # 前からある局はチェック状態を引き継ぐ
     assert app.search_station_vars["NHK-FM"].get() is False
     assert app.search_station_vars["RKBラジオ"].get() is True
-    menu = app.default_station_menu
-    assert [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)] == stations
+    # 設定画面の「起動時の局」も新しい局一覧になる
+    dialog = app._open_settings_dialog()
+    try:
+        combos = [w for w in _walk(dialog) if isinstance(w, ttk.Combobox)]
+        assert any(list(c.cget("values")) == stations for c in combos)
+    finally:
+        dialog.destroy()
     # 新しいエリアに無い局を選んでいたら、新しいエリアの局に切り替わる
-    assert app.recording_station_var.get() == "NHK-FM"
+    assert app.schedule_station_var.get() == "NHK-FM"
 
 
 def test_reservation_start_stops_retrying_when_area_changed(app, monkeypatch):
@@ -1554,14 +1557,14 @@ def test_change_output_dir_to_unusable_folder_keeps_current(app, monkeypatch, tm
 
 
 def test_every_menu_setting_survives_restart(app, monkeypatch):
-    """設定・表示メニューで変えられる項目を全部変えて、再起動後も残っていることを確かめる"""
+    """設定画面・上部バー・番組表で変えられる項目を全部変えて、再起動後も残っていることを確かめる"""
     monkeypatch.setattr(app, "display_schedule", lambda *a, **k: None)
     app.manager.station_mapping = {"NHK-FM": "JOAK-FM", "TBSラジオ": "TBS"}
     monkeypatch.setattr(RadikoManager, "get_stations", lambda self: ["NHK-FM", "TBSラジオ"])
 
     by_variable = [
-        ("theme_var", "dark", "_on_theme_changed"),
-        ("eq_mode_var", "peak", "_on_eq_mode_changed"),
+        ("theme_var", "retro", "_on_theme_changed"),
+        ("eq_mode_var", "spectrum", "_on_eq_mode_changed"),
         ("format_var", "mp3", "_on_format_changed"),
         ("bitrate_var", "320", "_on_bitrate_changed"),
         ("filename_pattern_var", "title_date", "_on_filename_pattern_changed"),
@@ -1570,19 +1573,14 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
         ("prevent_sleep_var", False, "_on_prevent_sleep_changed"),
         ("auto_recover_missed_var", False, "_on_auto_recover_missed_changed"),
         ("schedule_font_size_var", "large", "_on_schedule_font_size_changed"),
+        ("launch_at_login_var", True, "_on_launch_at_login_changed"),
     ]
     for name, value, handler in by_variable:
         assert getattr(app, name).get() != value, name
         getattr(app, name).set(value)
         getattr(app, handler)()
 
-    for handler, value in (
-        ("_change_schedule_fetch_days", 7),
-        ("_change_schedule_stale_threshold", 2),
-        ("_change_max_concurrent_timefree_downloads", 6),
-    ):
-        monkeypatch.setattr(app, "_ask_integer_ja", lambda *a, _v=value, **k: _v)
-        getattr(app, handler)()
+    app._apply_setting_changes({'fetch_days': 7, 'stale': 2, 'downloads': 6})
 
     restarted = _restart_app(app)
     for name, value, _ in by_variable:
@@ -1642,3 +1640,720 @@ def test_reservation_list_is_sorted_by_air_time_by_default(app):
     assert titles() == expected[::-1]
     app._refresh_reservation_list()
     assert titles() == expected[::-1]
+
+
+def test_theme_defaults_to_modern_and_ignores_old_light_dark_setting(app):
+    """旧版の 'theme'（light/dark）が残っていても、新しい版はモダンで始まり、
+    旧版の値は書き換えない（旧版に戻したときに起動できなくならないように）
+    """
+    app.manager.save_settings({'theme': 'dark'})
+    restarted = _restart_app(app)
+    assert restarted.theme_var.get() == "modern"
+
+    restarted.theme_var.set("retro")
+    restarted._on_theme_changed()
+    settings = restarted.manager.load_settings()
+    assert settings['ui_theme'] == "retro"
+    assert settings['theme'] == "dark"
+
+
+def test_theme_switch_recolors_widgets_without_restart(app):
+    """テーマを切り替えると、ttkのスタイルと、ttk以外の部品（番組表・メニュー）が塗り直される"""
+    from tkinter import ttk
+    from gui import theme
+
+    style = ttk.Style(app.root)
+    for name in ("modern", "retro"):
+        app.theme_var.set(name)
+        app._on_theme_changed()
+        expected = theme.colors(name)
+        assert style.lookup("TFrame", "background") == expected["bg"]
+        assert style.lookup("Accent.TButton", "background") == expected["accent"]
+        assert str(app.schedule_canvas.cget("background")) == expected["bg"]
+        assert str(app._menus[0].cget("background")) == expected["panel"]
+        assert app._get_schedule_colors()["reserved_outline"] == expected["accent"]
+
+
+def test_gui_code_has_no_hard_coded_colors():
+    """色は gui/theme.py にだけ書く（画面側に直接書くとテーマ切り替えに追従しない）"""
+    import re
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    pattern = re.compile(r'["\'](#[0-9a-fA-F]{3,6}|gray\d+|red|blue|white|black)["\']')
+    offenders = []
+    for path in list((repo / "gui").glob("*.py")) + [repo / "src" / "main.py"]:
+        if path.name == "theme.py":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line):
+                offenders.append(f"{path.name}:{number}: {line.strip()}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_tabs_are_the_five_new_ones_and_start_on_the_program_guide(app):
+    labels = [app.notebook.tab(i, "text") for i in range(app.notebook.index("end"))]
+    assert labels == ["番組表", "予約", "キーワード", "録音ファイル", "お知らせ"]
+    assert app.notebook.select() == str(app._tab_frames["schedule"])
+    app.select_tab("notice")
+    assert app.notebook.select() == str(app._tab_frames["notice"])
+    assert str(app._tab_widgets["notice"][0].cget("style")) == "TabOn.TLabel"
+    assert str(app._tab_widgets["schedule"][0].cget("style")) == "Tab.TLabel"
+
+
+def test_record_button_shows_duration_and_rejects_bad_input(app, monkeypatch):
+    app.duration_var.set("90")
+    assert app.record_button.cget("text") == "● 録音 90分"
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **k: errors.append(a))
+    for bad in ("0", "361", "abc"):
+        app.duration_var.set(bad)
+        assert app.record_button.cget("text") == "● 録音"
+        app.start_recording()
+    assert len(errors) == 3
+
+
+def test_playback_keeps_its_station_when_the_selector_changes(app, monkeypatch):
+    stations = app.manager.get_stations()
+    if len(stations) < 2:
+        pytest.skip("局が2つ以上必要")
+    played = []
+    monkeypatch.setattr(app.manager, "play_live", lambda st: played.append(st) or True)
+    monkeypatch.setattr(app.manager, "is_playing", lambda: True)
+    monkeypatch.setattr(app.manager, "stop_playback", lambda: None)
+    monkeypatch.setattr(app, "on_schedule_station_changed", lambda *a: None)
+    app.schedule_station_var.set(stations[0])
+    app._toggle_playback()
+    assert app.play_button.cget("text") == "■ 停止"
+    app.schedule_station_var.set(stations[1])
+    assert app._playing_station == stations[0]
+    assert app.playing_label.cget("text") == f"再生中: {stations[0]}"
+    app._toggle_playback()
+    assert app.play_button.cget("text") == "▶ 再生"
+    assert app.playing_label.cget("text") == ""
+    assert played == [stations[0]]
+
+
+def test_manual_recording_turns_record_button_into_stop(app, monkeypatch):
+    station = app.schedule_station_var.get()
+    active = {"on": False}
+
+    def fake_start(st, minutes, **kwargs):
+        active["on"] = True
+        return True, "dummy.aac"
+
+    monkeypatch.setattr(app.manager, "start_recording", fake_start)
+    monkeypatch.setattr(app.manager, "is_recording_active", lambda st, **k: active["on"])
+    monkeypatch.setattr(app.manager, "stop_recording", lambda st: active.update(on=False))
+    app.duration_var.set("30")
+    app._toggle_recording()
+    assert app._manual_recording_station == station
+    assert app.record_button.cget("text") == "■ 停止"
+    assert app.active_strip.winfo_manager() == "pack"
+    app._toggle_recording()
+    assert app._manual_recording_station is None
+    assert app.record_button.cget("text") == "● 録音 30分"
+    assert app.active_strip.winfo_manager() == ""
+
+
+def test_download_strip_shows_progress_and_hides_when_done(app):
+    app._register_active_download("TBS|20261215100000", "TBS", "20261215100000", "番組")
+    assert app.active_strip.winfo_manager() == "pack"
+    app._update_active_download_progress("TBS|20261215100000", 21, 50)
+    label, bar = app._download_progress_labels["TBS|20261215100000"]
+    assert "42%" in label.cget("text")
+    assert float(bar.cget("value")) == 42
+    app._unregister_active_download("TBS|20261215100000")
+    assert app.active_strip.winfo_manager() == ""
+
+
+def test_record_menu_sets_duration_and_enables_bitrate_only_for_mp3(app):
+    app._open_record_menu()
+    try:
+        assert app._record_menu is not None
+        app.format_var.set("aac")
+        app._on_format_changed()
+        assert str(app.bitrate_combo.cget("state")) == "disabled"
+        app.format_var.set("mp3")
+        app._on_format_changed()
+        assert str(app.bitrate_combo.cget("state")) == "readonly"
+        app.duration_var.set("120")
+        assert app.record_button.cget("text") == "● 録音 120分"
+    finally:
+        app._close_record_menu()
+    assert app._record_menu is None
+
+
+def test_meter_defaults_to_vu_but_keeps_a_saved_choice(app):
+    assert app.eq_mode_var.get() == "peak"
+    app.eq_mode_var.set("spectrum")
+    app._on_eq_mode_changed()
+    assert _restart_app(app).eq_mode_var.get() == "spectrum"
+
+
+def _guide_program(day, start, end, title, **extra):
+    return {'date': f'{day.month}/{day.day}', 'date_iso': day.strftime('%Y-%m-%d'),
+            'start': start, 'end': end, 'title': title, **extra}
+
+
+def _header_labels(app):
+    return [
+        w.cget('text') for cell in app.day_header_frame.winfo_children()
+        for w in cell.winfo_children() if w.winfo_class() == 'TLabel'
+    ]
+
+
+def test_next_week_shows_seven_empty_columns_with_dates(app):
+    today = datetime.now().date()
+    programs = [_guide_program(today, '23:00', '23:30', '今日の番組')]
+    app._schedule_week_offset = 1
+    app.display_schedule(programs, mode='upcoming')
+    labels = _header_labels(app)
+    assert len(labels) == 7
+    first = today + timedelta(days=7)
+    assert labels[0].startswith(f"{first.month}/{first.day}(")
+    assert any("この週の番組表はまだありません" in t for t in _canvas_texts(app.schedule_canvas))
+    app._schedule_week_offset = 0
+    app.display_schedule(programs, mode='upcoming')
+    assert _header_labels(app)[0] == f"{today.month}/{today.day}"
+
+
+def test_columns_stretch_to_the_window_width(app):
+    app.schedule_canvas.update_idletasks()
+    width = app.schedule_canvas.winfo_width()
+    expected = max(app.SCHEDULE_MIN_COLUMN_WIDTH, (width - app.TIME_LABEL_WIDTH - 2) // 7)
+    assert app._schedule_column_width() == expected
+
+
+def test_guide_text_is_cleaned_for_display_only(app):
+    today = datetime.now().date()
+    program = _guide_program(today, '23:00', '23:50', 'Ｅｌｖ１ｓ', desc='特集<br>です')
+    app.display_schedule([program], mode='upcoming')
+    texts = _canvas_texts(app.schedule_canvas)
+    assert any("Elv1s" in t for t in texts)
+    assert not any("<br>" in t for t in texts)
+    assert program['title'] == 'Ｅｌｖ１ｓ'  # 元のデータは変えない
+
+
+def test_radiru_mark_is_removed_when_the_episode_is_not_available(app, monkeypatch):
+    day = datetime.now() - timedelta(days=1)
+    programs = [_guide_program(day, '18:00', '18:50', 'マイ・フェイバリット・アルバム')]
+    entry = {'series_site_id': 'S', 'corner_site_id': '01', 'title': 'x'}
+    monkeypatch.setattr(app.radiru_manager, "load_index", lambda: {})
+    monkeypatch.setattr(app.radiru_manager, "find_series_for_program", lambda *a, **k: entry)
+    monkeypatch.setattr(app.radiru_manager, "fetch_series_episodes", lambda *a: [])
+    started = []
+    monkeypatch.setattr(RecRApp, "_start_radiru_episode_check", lambda self, checks: started.append(checks))
+    app.schedule_station_var.set("NHK FM(東京)")
+    app.display_schedule(programs, mode='timefree')
+    assert "聴" in _canvas_texts(app.schedule_canvas)
+    assert "聴き逃しで取得可" in app.legend_label.cget("text")
+
+    app._radiru_episode_check_worker(app._radiru_check_generation, started[0])
+    app.root.update()
+    texts = _canvas_texts(app.schedule_canvas)
+    assert "聴" not in texts
+    assert any(t.startswith("18:00 マイ") for t in texts)
+
+    app.display_schedule(programs, mode='upcoming')
+    assert app.legend_label.cget("text") == ""
+
+
+def test_view_buttons_switch_week_and_timefree(app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(app, "load_schedule_for_current_station", lambda: calls.append(('up', app._schedule_week_offset)))
+    monkeypatch.setattr(app, "load_timefree_schedule_for_current_station", lambda: calls.append(('tf', None)))
+    for view in ('week1', 'timefree', 'week0'):
+        app.schedule_view_var.set(view)
+        app._on_schedule_view_changed()
+    assert calls == [('up', 1), ('tf', None), ('up', 0)]
+    assert app.schedule_mode_var.get() == 'upcoming'
+
+
+def test_search_opens_in_place_of_the_guide_and_jumps_back(app, monkeypatch):
+    station = app.schedule_station_var.get()
+    later = datetime.now().date() + timedelta(days=9)
+    program = _guide_program(later, '21:00', '22:00', 'クラシックの時間')
+    app.manager.save_schedule_cache(station, [program])
+    for name, var in app.search_station_vars.items():
+        var.set(name == station)
+
+    app.guide_search_entry.focus_set()
+    app.root.update()
+    app.guide_search_var.set("クラシック")
+    app._search_placeholder_shown = False
+    app._on_guide_search_enter()
+    assert app._search_panel_visible
+    assert app.search_panel.winfo_manager() == "pack" and app._grid_container.winfo_manager() == ""
+    rows = app.search_results_tree.get_children()
+    assert len(rows) == 1
+
+    app.search_results_tree.selection_set(rows[0])
+    app.root.update()
+    assert not app._search_panel_visible
+    assert app._grid_container.winfo_manager() == "pack"
+    assert app.schedule_view_var.get() == 'week1'  # 9日後の番組なので次の週
+
+
+def test_search_placeholder_is_not_searched(app):
+    app.root.focus_force()
+    app.schedule_canvas.focus_set()
+    app.root.update()
+    assert app.guide_search_var.get() == app.SEARCH_PLACEHOLDER
+    app._on_guide_search_enter()
+    assert not app._search_panel_visible
+
+
+def test_font_size_menu_updates_the_saved_setting(app, monkeypatch):
+    monkeypatch.setattr(app, "display_schedule", lambda *a, **k: None)
+    app.schedule_font_label_var.set("大")
+    app._on_font_label_selected()
+    assert app.schedule_font_size_var.get() == 'large'
+    assert app.manager.load_settings()['schedule_font_size'] == 'large'
+
+
+def test_tooltip_stays_on_screen(app):
+    program = _guide_program(datetime.now().date(), '05:00', '06:00', '番組', desc='説明<br>二行目')
+
+    class Corner:
+        x_root = app.root.winfo_screenwidth() - 5
+        y_root = app.root.winfo_screenheight() - 5
+
+    app._show_tooltip(Corner, program)
+    app.root.update()
+    tip = app._tooltip
+    assert tip.winfo_rootx() + tip.winfo_width() <= app.root.winfo_screenwidth()
+    assert tip.winfo_rooty() + tip.winfo_height() <= app.root.winfo_screenheight()
+    app._hide_tooltip()
+
+
+def test_reservation_dates_read_today_and_tomorrow_and_disabled_rows_are_dimmed(app, monkeypatch):
+    today = datetime.now().date()
+    reservations = [
+        {'id': 't', 'station': 'A', 'repeat': 'once', 'date_iso': today.isoformat(),
+         'start': '23:00', 'end': '23:50', 'title': 'Ｔｏｄａｙ', 'enabled': True},
+        {'id': 'm', 'station': 'A', 'repeat': 'once', 'date_iso': (today + timedelta(days=1)).isoformat(),
+         'start': '18:00', 'end': '18:50', 'title': 'b', 'enabled': False},
+        {'id': 'w', 'station': 'A', 'repeat': 'weekly', 'weekday': 2,
+         'start': '22:00', 'end': '23:00', 'title': 'c', 'enabled': True},
+    ]
+    monkeypatch.setattr(app.manager, "load_reservations", lambda: reservations)
+    app._refresh_reservation_list()
+    tree = app.reservation_tree
+    rows = {app._reservation_row_map[i]: (tree.set(i), tree.item(i, "tags")) for i in tree.get_children("")}
+    assert rows['t'][0]['schedule'] == "今日 23:00–23:50"
+    assert rows['t'][0]['title'] == "Today"
+    assert rows['m'][0]['schedule'] == "明日 18:00–18:50"
+    assert rows['m'][0]['status'] == "無効" and "disabled" in rows['m'][1]
+    assert rows['w'][0]['schedule'] == "毎週水曜 22:00–23:00"
+    assert app.reservation_count_label.cget("text") == "3件"
+
+
+def test_delete_buttons_work_only_with_a_selection(app, monkeypatch):
+    reservations = [{'id': 'x', 'station': 'A', 'repeat': 'once', 'date_iso': '2099-01-01',
+                     'start': '10:00', 'end': '11:00', 'title': 't', 'enabled': True}]
+    monkeypatch.setattr(app.manager, "load_reservations", lambda: reservations)
+    app._refresh_reservation_list()
+    tree = app.reservation_tree
+    assert app.reservation_delete_button.instate(["disabled"])
+    tree.selection_set(tree.get_children("")[0])
+    app.root.update()
+    assert not app.reservation_delete_button.instate(["disabled"])
+    assert app.freeword_delete_button.instate(["disabled"])
+
+
+def test_freeword_list_shows_on_off_and_dash_for_no_conditions(app):
+    app.manager.add_freeword({"keyword": "あ", "stations": ["A"]})
+    app.manager.add_freeword({"keyword": "い", "stations": ["A"], "enabled": False, "exclude_rerun": True})
+    app._refresh_freeword_list()
+    tree = app.freeword_tree
+    rows = {tree.set(i, "keyword"): (tree.set(i), tree.item(i, "tags")) for i in tree.get_children("")}
+    assert rows["あ"][0]["enabled"] == "オン" and rows["あ"][0]["conditions"] == "—"
+    assert rows["い"][0]["enabled"] == "オフ" and "disabled" in rows["い"][1]
+
+
+def test_files_list_reads_station_title_and_time_from_tags_and_name(app, tmp_path):
+    from mutagen.id3 import ID3, TALB, TIT3
+    app.manager.output_dir = tmp_path
+    tagged = tmp_path / "TBSラジオ_20261207_210500.mp3"
+    tagged.write_bytes(b"\0" * 2048)
+    tags = ID3()
+    tags.add(TALB(encoding=3, text=["TBSラジオ"]))
+    tags.add(TIT3(encoding=3, text=["番組の名前"]))
+    tags.save(tagged, v2_version=3)
+    plain = tmp_path / "memo.mp3"
+    plain.write_bytes(b"\0" * 1024)
+    app._refresh_files_list()
+    tree = app.files_tree
+    rows = {tree.set(i, "title"): tree.set(i) for i in tree.get_children("")}
+    assert rows["番組の名前"]["station"] == "TBSラジオ"
+    assert rows["番組の名前"]["datetime"] == "12/07(月) 21:05"
+    assert rows["memo.mp3"]["station"] == ""
+    assert app.files_count_label.cget("text") == "2件の録音"
+
+
+def test_notice_badge_shows_until_the_tab_is_opened(app):
+    app.select_tab("schedule")
+    app._set_notice_text("## Ver9.99 リリース\n\n- 新しい機能")
+    assert app._tab_badges["notice"].winfo_manager() == "place"
+    app.select_tab("notice")
+    assert app._tab_badges["notice"].winfo_manager() == ""
+    assert app.manager.load_settings()["notice_seen_hash"] == app._notice_hash
+    app.select_tab("schedule")
+    app._set_notice_text("## Ver9.99 リリース\n\n- 新しい機能")
+    assert app._tab_badges["notice"].winfo_manager() == ""
+    # 取得に失敗した文面では印を付けない
+    app._set_notice_text("お知らせを取得できませんでした。", status="取得失敗")
+    assert app._tab_badges["notice"].winfo_manager() == ""
+
+
+def test_notice_ad_slot_is_hidden_while_there_are_no_ads(app):
+    assert app.notice_ad_frame.winfo_manager() == ""
+    app._set_notice_ad_visible(True)
+    assert app.notice_ad_frame.winfo_manager() == "pack"
+    app._set_notice_ad_visible(False)
+
+
+def _latest_toplevel(app):
+    """一番新しいダイアログ（後ろを暗くする幕は除く）"""
+    return [w for w in app.root.winfo_children()
+            if isinstance(w, tk.Toplevel) and not w.wm_overrideredirect()][-1]
+
+
+def _walk(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from _walk(child)
+
+
+def test_dialog_uses_panel_styles_and_buttons_at_bottom_right(app):
+    app._open_reservation_dialog()
+    dialog = _latest_toplevel(app)
+    try:
+        labels = [w for w in _walk(dialog) if isinstance(w, ttk.Label)]
+        assert labels[0].cget("text") == "新規予約"
+        assert labels[0].cget("style") == "DialogHead.TLabel"
+        # 既定の見た目の部品は、パネル色のダイアログ用に置き換わっている
+        assert not [w for w in labels if str(w.cget("style")) in ("", "TLabel")]
+        radios = [w for w in _walk(dialog) if isinstance(w, ttk.Radiobutton)]
+        assert radios and all(w.cget("style") == "Dialog.TRadiobutton" for w in radios)
+        # 主ボタンは右端でアクセント色、その左に「キャンセル」
+        buttons = [w for w in _walk(dialog) if isinstance(w, ttk.Button)
+                   and w.cget("text") in ("保存", "キャンセル")]
+        save = next(b for b in buttons if b.cget("text") == "保存")
+        cancel = next(b for b in buttons if b.cget("text") == "キャンセル")
+        assert save.cget("style") == "Accent.TButton"
+        assert save.master is cancel.master
+        assert save.master.pack_slaves() == [save, cancel]  # side=RIGHT で右から並ぶ
+    finally:
+        dialog.destroy()
+
+
+def test_dialog_scrim_closes_with_the_dialog(app):
+    dialog, body, buttons = app._create_dialog("テスト", "テスト")
+    dialog.deiconify()
+    app.root.deiconify()
+    app.root.update()
+    scrim = app._show_dialog_scrim(dialog)
+    try:
+        assert scrim is not None and scrim.winfo_exists()
+        assert scrim.wm_overrideredirect()
+        dialog.destroy()
+        app.root.update()
+        assert not scrim.winfo_exists()
+    finally:
+        if scrim is not None and scrim.winfo_exists():
+            scrim.destroy()
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_calendar_belongs_to_the_dialog_and_marks_the_chosen_day(app):
+    app._open_reservation_dialog(prefill={"repeat": "once", "date_iso": "2030-03-14"})
+    dialog = _latest_toplevel(app)
+    try:
+        button = next(w for w in _walk(dialog)
+                      if isinstance(w, ttk.Button) and w.cget("text") == "カレンダー")
+        button.invoke()
+        popup = next(w for w in dialog.winfo_children() if isinstance(w, tk.Toplevel))
+        days = {w.cget("text"): w for w in _walk(popup) if isinstance(w, ttk.Button)}
+        assert days["14"].cget("style") == "Calendar.Accent.TButton"
+        assert days["15"].cget("style") == "Calendar.TButton"
+        days["20"].invoke()
+        assert not popup.winfo_exists()
+        entry = next(w for w in _walk(dialog) if w.winfo_class() == "TEntry")
+        assert entry.get() == "2030-03-20"
+    finally:
+        dialog.destroy()
+
+
+def _settings_widgets(dialog):
+    """設定画面の部品を、左のラベル名で引けるようにする"""
+    found = {}
+    for widget in _walk(dialog):
+        if isinstance(widget, ttk.Label) and widget.winfo_manager() == "grid":
+            info = widget.grid_info()
+            if int(info["column"]) == 0:
+                for other in widget.master.grid_slaves(row=int(info["row"]), column=1):
+                    found[widget.cget("text")] = other
+    return found
+
+
+def _press(dialog, text):
+    next(w for w in _walk(dialog) if isinstance(w, ttk.Button) and w.cget("text") == text).invoke()
+
+
+def test_settings_dialog_applies_only_on_save(app, monkeypatch):
+    monkeypatch.setattr(app, "_run_missed_reservation_recovery", lambda: None)
+    dialog = app._open_settings_dialog()
+    fields = _settings_widgets(dialog)
+    # 取得日数の入力欄（数字の欄は Frame の中の Entry）
+    fetch_entry = next(w for w in _walk(fields["取得日数"]) if w.winfo_class() == "TEntry")
+    fetch_entry.delete(0, tk.END)
+    fetch_entry.insert(0, "5")
+    fields["ファイル名の形式"].set("番組名_日付")
+    fields["ファイル名の形式"].event_generate("<<ComboboxSelected>>")
+    app.root.update()
+    # キャンセルなら何も変わらない
+    _press(dialog, "キャンセル")
+    assert not dialog.winfo_exists()
+    assert app.SCHEDULE_FETCH_DAYS != 5
+    assert app.filename_pattern_var.get() == "station_datetime"
+
+    dialog = app._open_settings_dialog()
+    fields = _settings_widgets(dialog)
+    fetch_entry = next(w for w in _walk(fields["取得日数"]) if w.winfo_class() == "TEntry")
+    fetch_entry.delete(0, tk.END)
+    fetch_entry.insert(0, "5")
+    fields["ファイル名の形式"].set("番組名_日付")
+    eq_radio = next(w for w in _walk(fields["イコライザー表示"])
+                    if isinstance(w, ttk.Radiobutton) and w.cget("text") == "スペクトラム")
+    eq_radio.invoke()
+    _press(dialog, "保存")
+    assert not dialog.winfo_exists()
+    assert app.SCHEDULE_FETCH_DAYS == 5
+    assert app.filename_pattern_var.get() == "title_date"
+    assert app.eq_mode_var.get() == "spectrum"
+    saved = app.manager.load_settings()
+    assert saved["schedule_fetch_days"] == 5
+    assert saved["recording_filename_pattern"] == "title_date"
+    assert saved["eq_mode"] == "spectrum"
+
+
+def test_settings_dialog_keeps_open_on_a_bad_number(app, monkeypatch):
+    errors = []
+    monkeypatch.setattr(messagebox, "showerror", lambda title, message, **k: errors.append(message))
+    dialog = app._open_settings_dialog()
+    try:
+        fields = _settings_widgets(dialog)
+        entry = next(w for w in _walk(fields["タイムフリー同時DL"]) if w.winfo_class() == "TEntry")
+        entry.delete(0, tk.END)
+        entry.insert(0, "11")
+        _press(dialog, "保存")
+        assert dialog.winfo_exists()
+        assert errors == ["「タイムフリー同時DL」は1〜10の範囲で入力してください。"]
+        assert "max_concurrent_timefree_downloads" not in app.manager.load_settings()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_settings_dialog_changes_output_dir_on_save(app, monkeypatch, tmp_path):
+    chosen = tmp_path / "新しい保存先"
+    monkeypatch.setattr("gui.settings_dialog.filedialog.askdirectory", lambda **k: str(chosen))
+    dialog = app._open_settings_dialog()
+    _press(dialog, "変更")
+    assert app.manager.output_dir != chosen  # 選んだだけでは変わらない
+    _press(dialog, "保存")
+    assert app.manager.output_dir == chosen and chosen.is_dir()
+    assert app.manager.load_settings()["output_dir"] == str(chosen)
+
+
+def test_cm_dialog_from_settings_returns_to_settings(app):
+    dialog = app._open_settings_dialog()
+    try:
+        _press(dialog, "CMフィンガープリント…")
+        cm = next(w for w in dialog.winfo_children()
+                  if isinstance(w, tk.Toplevel) and w.title() == "CMフィンガープリント取得")
+        assert cm.grab_current() is cm
+        _press(cm, "閉じる")
+        app.root.update()
+        assert not cm.winfo_exists()
+        assert dialog.grab_current() is dialog
+    finally:
+        dialog.destroy()
+
+
+def test_settings_menu_opens_the_settings_screen(app):
+    labels = [app._menus[0].entrycget(i, "label") for i in range(app._menus[0].index("end") + 1)]
+    assert "表示" not in labels and "設定" in labels
+
+
+def _strip_rows(app):
+    rows = {}
+    for widget in app.active_recordings_frame.grid_slaves():
+        info = widget.grid_info()
+        rows.setdefault(int(info["row"]), {})[int(info["column"])] = widget
+    return rows
+
+
+def test_strip_puts_each_task_on_its_own_aligned_row(app):
+    long_title = "とても長い番組名" * 10
+    for i, station in enumerate(("TBS", "QRR")):
+        app._register_active_download(f"{station}|2026121510000{i}", station, f"2026121510000{i}", long_title)
+    app._update_active_download_progress("QRR|20261215100001", 21, 50)
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1]
+    # どの行も、見出し・局・番組名・進み具合・バー・停止が同じ列に並ぶ
+    for row in rows.values():
+        assert sorted(row) == [0, 1, 2, 3, 4, 5]
+        assert row[5].cget("text") == "■ 停止"
+    assert rows[0][1].cget("text") == "QRR"  # 局の名前順
+    assert rows[0][2].cget("text").endswith("…") and len(rows[0][2].cget("text")) <= 36
+    assert rows[0][3].cget("text").startswith("42%")
+    for station, i in (("TBS", 0), ("QRR", 1)):
+        app._unregister_active_download(f"{station}|2026121510000{i}")
+    assert app.active_strip.winfo_manager() == ""
+
+
+def test_strip_folds_three_or_more_tasks_into_a_more_button(app):
+    keys = [f"{station}|2026121510000{i}" for i, station in enumerate(("TBS", "QRR", "LFR", "INT"))]
+    for key in keys:
+        station, ft = key.split("|")
+        app._register_active_download(key, station, ft, "番組")
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1]
+    more = rows[1][6]
+    assert more.cget("text") == "ほか2件 ▼"
+    more.invoke()
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1, 2, 3]
+    assert rows[3][6].cget("text") == "閉じる ▲"
+    # 開いたまま件数が変わっても開いたまま。2件以下になったら閉じた状態に戻る
+    app._unregister_active_download(keys[3])
+    assert sorted(_strip_rows(app)) == [0, 1, 2]
+    app._unregister_active_download(keys[2])
+    rows = _strip_rows(app)
+    assert sorted(rows) == [0, 1] and 6 not in rows[1]
+    app._register_active_download(keys[2], "LFR", "20261215100002", "番組")
+    assert _strip_rows(app)[1][6].cget("text") == "ほか1件 ▼"
+    for key in keys[:3]:
+        app._unregister_active_download(key)
+
+
+def test_guide_legend_shows_only_on_the_guide_tab(app):
+    app.select_tab("schedule")
+    app._schedule_display_mode = "timefree"
+    app._update_schedule_legend("timefree")
+    assert app.legend_label.cget("text")
+    app.select_tab("notice")
+    assert app.legend_label.cget("text") == ""
+    app.select_tab("schedule")
+    assert app.legend_label.cget("text")
+
+
+def test_start_in_tray_hides_window_and_shows_tray_icon(app, monkeypatch):
+    """ログイン時の自動起動（--tray）: ウィンドウを出さずトレイに入れ、トレイから戻せる"""
+    shown = []
+    monkeypatch.setattr(app, "_show_tray_icon", lambda: shown.append(True))
+    monkeypatch.setattr(app, "_hide_tray_icon", lambda: None)
+    app.root.deiconify()
+    app.start_in_tray()
+    assert shown == [True]
+    assert app.root.state() == "withdrawn"
+    app._restore_window()
+    assert app.root.state() == "normal"
+    app.root.withdraw()
+
+
+def _add_reservation_starting_in(app, minutes, title, station="NHK-FM"):
+    start = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=minutes)
+    end = start + timedelta(minutes=30)
+    return app.manager.add_reservation({
+        'station': station, 'date_iso': start.strftime("%Y-%m-%d"),
+        'start': start.strftime("%H:%M"), 'end': end.strftime("%H:%M"),
+        'title': title, 'repeat': 'once',
+    })
+
+
+def test_quit_warns_about_reservation_starting_soon(app, monkeypatch):
+    """2時間以内に始まる予約があれば、終了する前に確かめる（いいえなら終了しない）"""
+    _add_reservation_starting_in(app, 30, "もうすぐの番組")
+    asked = []
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, message, **k: asked.append(message) or False)
+    app.quit_app()
+    assert len(asked) == 1
+    assert "もうすぐの番組" in asked[0] and "録音されません" in asked[0]
+    assert app._program_guide_refresh_job is not None
+
+
+def test_quit_does_not_ask_when_next_reservation_is_far(app, monkeypatch):
+    _add_reservation_starting_in(app, 3 * 60, "まだ先の番組")
+    asked = []
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: asked.append(a) or False)
+    app.quit_app()
+    assert asked == []
+    assert app._program_guide_refresh_job is None
+
+
+def test_tray_shows_next_reservation_and_recording_stop_items(app, monkeypatch):
+    """トレイのツールチップとメニューに次の予約を出し、録音中ならその停止を出す"""
+    assert app._next_reservation_text() == "次の予約はありません"
+    _add_reservation_starting_in(app, 90, "R&Bの時間")
+    _add_reservation_starting_in(app, 300, "後の番組")
+    assert app._next_reservation_text().startswith("次：")
+    assert "NHK-FM「R&Bの時間」" in app._tray_title()
+
+    app._active_recordings["TBSラジオ"] = {
+        'title': "録音中の番組", 'start_dt': datetime.now(), 'end_dt': datetime.now(),
+    }
+    labels = [item.text for item in app._build_tray_menu().items]
+    assert labels[0].startswith("次：") and "R&&Bの時間" in labels[0]
+    assert "録音を停止：TBSラジオ「録音中の番組」" in labels
+    assert labels[-4:] == ["表示する", "録音保存先フォルダを開く", pystray.Menu.SEPARATOR.text, "終了する"]
+
+    stopped = []
+    monkeypatch.setattr(app, "_stop_recording_by_station", lambda station: stopped.append(station))
+    stop_item = next(i for i in app._build_tray_menu().items if i.text.startswith("録音を停止"))
+    stop_item(None)
+    app.root.update()
+    assert stopped == ["TBSラジオ"]
+    app._active_recordings.clear()
+
+
+def test_tray_title_fits_windows_limit(app):
+    _add_reservation_starting_in(app, 60, "とても長い番組名" * 20)
+    app._active_recordings.update({f"局{i}": {'title': ""} for i in range(30)})
+    assert len(app._tray_title()) <= 127
+    app._active_recordings.clear()
+
+
+def test_window_size_position_and_tab_survive_restart(app, monkeypatch):
+    """ウィンドウの大きさ・位置・最大化・最後のタブを保存し、次の起動で戻す"""
+    monkeypatch.setattr("gui.tray._title_bar_visible", lambda x, y, width: True)
+    app.select_tab("reservation")
+    # monkeypatch.undo() はアプリの差し替え（設定ファイルの場所など）まで戻してしまうので使わない
+    with monkeypatch.context() as m:
+        m.setattr(app.root, "state", lambda *a: "normal")
+        m.setattr(app.root, "wm_geometry", lambda *a: "1200x700+40+30")
+        app._save_window_state()
+    saved = app.manager.load_settings()
+    assert saved['window_geometry'] == "1200x700+40+30" and saved['last_tab'] == "reservation"
+    app.manager.save_settings({'window_zoomed': True})
+
+    # テストのrootは隠したままで実際の大きさが変わらないため、指定した値を記録して確かめる
+    applied = []
+    monkeypatch.setattr(app.root, "geometry", lambda value=None: applied.append(value), raising=False)
+    restarted = _restart_app(app)
+    assert restarted._current_tab == "reservation"
+    assert applied[-1] == "1200x700+40+30"
+    # テストのrootは隠したままなので、最大化は最初に表示したときに行う
+    assert restarted._pending_zoom is True
+
+
+def test_off_screen_window_position_is_not_restored(app, monkeypatch):
+    monkeypatch.setattr("gui.tray._title_bar_visible", lambda x, y, width: False)
+    applied = []
+    monkeypatch.setattr(app.root, "geometry", lambda value=None: applied.append(value), raising=False)
+    app._restore_window_state({'window_geometry': "1000x650+5000+5000"})
+    assert applied == ["1000x650"]

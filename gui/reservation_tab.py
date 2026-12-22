@@ -1,10 +1,11 @@
-"""「予約録音」タブ：予約一覧と予約ダイアログ"""
+"""「予約」タブ：予約一覧と予約ダイアログ"""
 
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime
 import math
 
+from gui import guide_text
 from utils import reservation_logic
 
 
@@ -86,53 +87,48 @@ class ReservationTabMixin:
             )
 
     def setup_reservation_tab(self, parent):
-        """「予約録音」タブのUIをセットアップ（予約の一覧・追加・編集・削除）"""
-        control_frame = ttk.Frame(parent, padding=10)
+        """「予約」タブ（予約の一覧・追加・編集・削除）"""
+        control_frame = ttk.Frame(parent, padding=(16, 12, 16, 10))
         control_frame.pack(fill=tk.X)
 
         ttk.Button(
-            control_frame, text="新規予約...", command=self._open_reservation_dialog
+            control_frame, text="新規予約", style="Accent.TButton", command=self._open_reservation_dialog
         ).pack(side=tk.LEFT)
-        ttk.Button(
-            control_frame, text="編集...", command=self._edit_selected_reservation
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="有効にする",
-            command=lambda: self._set_selected_reservations_enabled(True)
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="無効にする",
-            command=lambda: self._set_selected_reservations_enabled(False)
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="削除", command=self._delete_selected_reservation
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="終了した予約を削除", command=self._delete_finished_reservations
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            control_frame, text="録音を停止", command=self._stop_selected_reservation_recording
-        ).pack(side=tk.LEFT, padx=5)
+        for text, command in (
+            ("編集", self._edit_selected_reservation),
+            ("有効にする", lambda: self._set_selected_reservations_enabled(True)),
+            ("無効にする", lambda: self._set_selected_reservations_enabled(False)),
+            ("終了した予約を削除", self._delete_finished_reservations),
+            ("録音を停止", self._stop_selected_reservation_recording),
+        ):
+            ttk.Button(control_frame, text=text, command=command).pack(side=tk.LEFT, padx=(8, 0))
+        self.reservation_delete_button = ttk.Button(
+            control_frame, text="削除", style="Danger.TButton", command=self._delete_selected_reservation
+        )
+        self.reservation_delete_button.pack(side=tk.RIGHT)
+        self.reservation_count_label = ttk.Label(control_frame, style="Sub.TLabel")
+        self.reservation_count_label.pack(side=tk.RIGHT, padx=(0, 12))
 
-        list_frame = ttk.Frame(parent, padding=(10, 0, 10, 10))
+        list_frame = ttk.Frame(parent, padding=(16, 0, 16, 12))
         list_frame.pack(fill=tk.BOTH, expand=True)
 
         # 日付と時刻は1つの列にまとめる（日付で並べ替えたとき、同じ日の中も時刻順に並ぶように）
         columns = [
-            ("enabled", "有効", 36),
-            ("station", "局", 90),
-            ("schedule", "日時/繰り返し", 210),
-            ("title", "番組名", 240),
-            ("source", "由来", 120),
-            ("status", "状態", 100),
-            ("download", "タイムフリー", 90),
+            ("schedule", "日時", 190),
+            ("station", "局", 150),
+            ("title", "番組名", 420),
+            ("source", "登録元", 220),
+            ("status", "状態", 120),
+            ("download", "タイムフリー", 110),
         ]
         tree = self._create_list_treeview(list_frame, columns, self._edit_selected_reservation)
         tree.bind("<Button-1>", self._on_reservation_tree_click)
+        self._bind_delete_button(tree, self.reservation_delete_button)
 
         self.reservation_tree = tree
+        self._apply_list_theme()
         self._reservation_row_map = {}
-        # 「日時/繰り返し」列は表示文字列ではなく放送日時で比べる（毎週の予約は次の回の日時）。
+        # 「日時」列は表示文字列ではなく放送日時で比べる（毎週の予約は次の回の日時）。
         # 起動時はこの列の早い順に並べる
         self._reservation_row_datetimes = {}
         tree._sort_keys = {
@@ -141,6 +137,24 @@ class ReservationTabMixin:
         self._sort_treeview_column(tree, "schedule", False)
         self._refresh_reservation_list()
 
+    def _reservation_schedule_text(self, res, today):
+        """「今日 18:00–18:50」「明日 …」「12/16(水) …」「毎週水曜 22:00–23:00」"""
+        times = f"{res.get('start', '')}–{res.get('end', '')}"
+        if res.get('repeat') == 'weekly':
+            return f"毎週{self.manager.WEEKDAY_JA[res.get('weekday', 0)]}曜 {times}"
+        try:
+            day = datetime.strptime(res.get('date_iso', ''), "%Y-%m-%d").date()
+        except ValueError:
+            return f"{res.get('date_iso', '')} {times}".strip()
+        days = (day - today).days
+        if days == 0:
+            label = "今日"
+        elif days == 1:
+            label = "明日"
+        else:
+            label = self._date_label(day)
+        return f"{label} {times}"
+
     def _refresh_reservation_list(self):
         """予約録音の一覧表示をマネージャー側の最新データで作り直す"""
         tree = self.reservation_tree
@@ -148,14 +162,12 @@ class ReservationTabMixin:
         tree.delete(*tree.get_children())
         self._reservation_row_map = {}
         self._reservation_row_datetimes = {}
+        today = datetime.now().date()
 
-        for res in self.manager.load_reservations():
-            if res.get('repeat') == 'weekly':
-                weekday = res.get('weekday', 0)
-                schedule_text = f"毎週{self.manager.WEEKDAY_JA[weekday]}曜日"
-            else:
-                schedule_text = res.get('date_iso', '')
-            schedule_text = f"{schedule_text} {res.get('start', '')}-{res.get('end', '')}"
+        reservations = self.manager.load_reservations()
+        for res in reservations:
+            schedule_text = self._reservation_schedule_text(res, today)
+            enabled = res.get('enabled', True)
 
             if self.manager.is_recording_active(res.get('station'), reservation_id=res.get('id')):
                 status_text = "録音中"
@@ -167,6 +179,8 @@ class ReservationTabMixin:
                 status_text = "中断（一部のみ）"
             elif res.get('last_result') == 'failed':
                 status_text = "失敗"
+            elif not enabled:
+                status_text = "無効"
             elif res.get('repeat') != 'weekly' and self._reservation_is_overdue_pending(res):
                 # 放送時刻を過ぎたのに一度も実行されていない（その時刻にアプリが動いて
                 # いなかった等）。毎週の予約は次回を待っている状態でもあるので対象外
@@ -176,7 +190,7 @@ class ReservationTabMixin:
 
             if res.get('source') == 'freeword':
                 keyword = self.manager.get_freeword(res.get('keyword_id'))
-                source_text = f"F: {keyword['keyword']}" if keyword else "フリーワード"
+                source_text = f"キーワード: {keyword['keyword']}" if keyword else "キーワード"
             else:
                 source_text = "手動"
 
@@ -185,18 +199,20 @@ class ReservationTabMixin:
             item_id = tree.insert(
                 "", tk.END,
                 values=(
-                    "○" if res.get('enabled', True) else "×",
-                    res.get('station', ''),
                     schedule_text,
-                    res.get('title', ''),
+                    res.get('station', ''),
+                    guide_text.clean(res.get('title', '')),
                     source_text,
                     status_text,
                     download_text
-                )
+                ),
+                tags=() if enabled else ("disabled",),
             )
             self._reservation_row_map[item_id] = res.get('id')
             self._reservation_row_datetimes[item_id] = reservation_logic.reservation_sort_datetime(res)
         self._restore_treeview_view(tree, self._reservation_row_map, view)
+        self.reservation_count_label.configure(text=f"{len(reservations)}件")
+        self._update_delete_button(tree, self.reservation_delete_button)
 
         # 予約の追加・変更・削除を、表示中の番組表の予約枠（囲み色）にも反映する
         if hasattr(self, 'schedule_canvas') and self._current_programs:
@@ -336,15 +352,7 @@ class ReservationTabMixin:
             bool または None: 削除を実行するなら True/False（失敗分を含めるか）、
             キャンセルされた場合は None
         """
-        dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
-        dialog.title("終了した予約の削除")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.resizable(False, False)
-
-        frame = ttk.Frame(dialog, padding=15)
-        frame.pack(fill=tk.BOTH, expand=True)
+        dialog, frame, buttons = self._create_dialog("終了した予約の削除", "終了した予約の削除")
 
         ttk.Label(
             frame, text=f"終了した予約が{finished_count}件あります。まとめて削除しますか？"
@@ -367,14 +375,10 @@ class ReservationTabMixin:
             result['value'] = None
             dialog.destroy()
 
-        button_frame = ttk.Frame(frame)
-        button_frame.pack(pady=(15, 0))
-        ttk.Button(button_frame, text="削除", command=on_delete).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="キャンセル", command=on_cancel).pack(side=tk.LEFT, padx=5)
+        self._add_dialog_buttons(buttons, "削除", on_delete, on_cancel)
 
         dialog.protocol("WM_DELETE_WINDOW", on_cancel)
-        self._center_dialog_over_parent(dialog)
-        dialog.deiconify()
+        self._show_dialog(dialog)
         dialog.wait_window()
         return result['value']
 
@@ -386,32 +390,26 @@ class ReservationTabMixin:
             prefill (dict): 新規予約の初期値（番組表からのダブルクリック等）。existingが
                 優先されるため、新規追加時のみ指定する
         """
-        dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
-        dialog.title("予約の編集" if existing else "新規予約録音")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.resizable(False, False)
-
-        frame = ttk.Frame(dialog, padding=15)
-        frame.pack(fill=tk.BOTH, expand=True)
+        heading = "予約の編集" if existing else "新規予約"
+        dialog, frame, buttons = self._create_dialog(heading, heading)
         # 半角コロンだと日本語フォントとの幅計算がずれてラベル末尾が欠けて見えることがあるため
         # 全角コロンを使い、ラベル列にも十分な最小幅を確保しておく
-        frame.columnconfigure(0, minsize=110)
+        frame.columnconfigure(0, minsize=130)
         frame.columnconfigure(1, weight=1)
+        pady = 5
 
         data = existing or prefill or {}
         row = 0
 
-        ttk.Label(frame, text="ステーション：").grid(row=row, column=0, sticky=tk.W, pady=4)
+        ttk.Label(frame, text="ステーション：").grid(row=row, column=0, sticky=tk.W, pady=pady)
         station_var = tk.StringVar(value=data.get('station', self.schedule_station_var.get()))
         ttk.Combobox(
             frame, textvariable=station_var, values=self.manager.get_stations(),
-            state="readonly", width=20
-        ).grid(row=row, column=1, sticky=tk.EW, pady=4)
+            state="readonly", width=24
+        ).grid(row=row, column=1, sticky=tk.W, pady=pady)
         row += 1
 
-        ttk.Label(frame, text="繰り返し：").grid(row=row, column=0, sticky=tk.W, pady=4)
+        ttk.Label(frame, text="繰り返し：").grid(row=row, column=0, sticky=tk.W, pady=pady)
         repeat_var = tk.StringVar(value=data.get('repeat', 'once'))
         repeat_frame = ttk.Frame(frame)
         ttk.Radiobutton(
@@ -421,8 +419,8 @@ class ReservationTabMixin:
         ttk.Radiobutton(
             repeat_frame, text="毎週", variable=repeat_var, value="weekly",
             command=lambda: update_repeat_fields()
-        ).pack(side=tk.LEFT, padx=(10, 0))
-        repeat_frame.grid(row=row, column=1, sticky=tk.W, pady=4)
+        ).pack(side=tk.LEFT, padx=(16, 0))
+        repeat_frame.grid(row=row, column=1, sticky=tk.W, pady=pady)
         row += 1
 
         date_label = ttk.Label(frame, text="日付：")
@@ -431,10 +429,10 @@ class ReservationTabMixin:
         date_entry = ttk.Entry(date_picker_frame, textvariable=date_var, width=14, state="readonly")
         date_entry.pack(side=tk.LEFT)
         date_picker_button = ttk.Button(
-            date_picker_frame, text="📅",
+            date_picker_frame, text="カレンダー",
             command=lambda: self._open_calendar_picker(date_picker_button, date_var)
         )
-        date_picker_button.pack(side=tk.LEFT, padx=(4, 0))
+        date_picker_button.pack(side=tk.LEFT, padx=(8, 0))
         date_row = row
         row += 1
 
@@ -444,7 +442,7 @@ class ReservationTabMixin:
         )
         weekday_combo = ttk.Combobox(
             frame, textvariable=weekday_var, values=list(self.manager.WEEKDAY_JA),
-            state="readonly", width=20
+            state="readonly", width=16
         )
         weekday_row = row
         row += 1
@@ -453,33 +451,33 @@ class ReservationTabMixin:
             if repeat_var.get() == 'weekly':
                 date_label.grid_remove()
                 date_picker_frame.grid_remove()
-                weekday_label.grid(row=weekday_row, column=0, sticky=tk.W, pady=4)
-                weekday_combo.grid(row=weekday_row, column=1, sticky=tk.EW, pady=4)
+                weekday_label.grid(row=weekday_row, column=0, sticky=tk.W, pady=pady)
+                weekday_combo.grid(row=weekday_row, column=1, sticky=tk.W, pady=pady)
             else:
                 weekday_label.grid_remove()
                 weekday_combo.grid_remove()
-                date_label.grid(row=date_row, column=0, sticky=tk.W, pady=4)
-                date_picker_frame.grid(row=date_row, column=1, sticky=tk.W, pady=4)
+                date_label.grid(row=date_row, column=0, sticky=tk.W, pady=pady)
+                date_picker_frame.grid(row=date_row, column=1, sticky=tk.W, pady=pady)
 
         update_repeat_fields()
 
-        ttk.Label(frame, text="開始時刻：").grid(row=row, column=0, sticky=tk.W, pady=4)
+        ttk.Label(frame, text="開始時刻：").grid(row=row, column=0, sticky=tk.W, pady=pady)
         start_frame, start_hour_var, start_minute_var = self._create_time_selectors(
             frame, data.get('start', '00:00')
         )
-        start_frame.grid(row=row, column=1, sticky=tk.W, pady=4)
+        start_frame.grid(row=row, column=1, sticky=tk.W, pady=pady)
         row += 1
 
-        ttk.Label(frame, text="終了時刻：").grid(row=row, column=0, sticky=tk.W, pady=4)
+        ttk.Label(frame, text="終了時刻：").grid(row=row, column=0, sticky=tk.W, pady=pady)
         end_frame, end_hour_var, end_minute_var = self._create_time_selectors(
             frame, data.get('end', '01:00')
         )
-        end_frame.grid(row=row, column=1, sticky=tk.W, pady=4)
+        end_frame.grid(row=row, column=1, sticky=tk.W, pady=pady)
         row += 1
 
-        ttk.Label(frame, text="番組名（任意）：").grid(row=row, column=0, sticky=tk.W, pady=4)
+        ttk.Label(frame, text="番組名（任意）：").grid(row=row, column=0, sticky=tk.W, pady=pady)
         title_var = tk.StringVar(value=data.get('title', ''))
-        ttk.Entry(frame, textvariable=title_var, width=22).grid(row=row, column=1, sticky=tk.EW, pady=4)
+        ttk.Entry(frame, textvariable=title_var, width=36).grid(row=row, column=1, sticky=tk.W, pady=pady)
         row += 1
 
         def on_save():
@@ -525,12 +523,5 @@ class ReservationTabMixin:
             self._refresh_reservation_list()
             dialog.destroy()
 
-        button_frame = ttk.Frame(frame)
-        button_frame.grid(row=row, column=0, columnspan=2, pady=(12, 0))
-        ttk.Button(button_frame, text="保存", command=on_save).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="キャンセル", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
-
-        self._center_dialog_over_parent(dialog)
-        dialog.deiconify()
-        dialog.lift()
-        dialog.focus_force()
+        self._add_dialog_buttons(buttons, "保存", on_save, dialog.destroy)
+        self._show_dialog(dialog)

@@ -5,7 +5,7 @@ radiko.jp の放送を Windows で録音するデスクトップアプリケー�
 """
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox
 from datetime import datetime
 import ctypes
 import faulthandler
@@ -16,20 +16,22 @@ import sys
 import threading
 import time
 
-import sv_ttk
-
 # 親ディレクトリをパスに追加してインポート
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from utils import autostart
 from utils.app_logger import LOG_DIR, setup_logging
 from utils.cm_detect import CmChapterer
 from utils.cm_fingerprint import FingerprintCollector
 from utils.paths import get_base_dir
 from utils.radiko_manager import RadikoManager
 from utils.radiru_manager import RadiruManager
+from gui import theme
 from gui.tray import TrayMixin
+from gui.top_bar import TopBarMixin
 from gui.meters import MetersMixin
 from gui.settings_menu import SettingsMenuMixin
+from gui.settings_dialog import SettingsDialogMixin
 from gui.widgets import WidgetHelpersMixin
 from gui.schedule_refresh import ScheduleRefreshMixin
 from gui.record_tab import RecordTabMixin
@@ -53,9 +55,11 @@ logger = logging.getLogger(__name__)
 
 
 class RecRApp(
+    TopBarMixin,
     TrayMixin,
     MetersMixin,
     SettingsMenuMixin,
+    SettingsDialogMixin,
     WidgetHelpersMixin,
     ScheduleRefreshMixin,
     RecordTabMixin,
@@ -121,7 +125,7 @@ class RecRApp(
     NOTICE_URL = "https://raw.githubusercontent.com/recr848-ui/RecR/master/NOTICE.md"
 
     # メニュー「ヘルプ」→「バージョン情報」に表示する版数。リリースのたびに更新する
-    APP_VERSION = "1.25"
+    APP_VERSION = "1.30β1"
     # メニュー「ヘルプ」→「ヘルプ」で開くGitHub wikiの操作マニュアル
     HELP_URL = "https://github.com/recr848-ui/RecR/wiki/操作マニュアル"
 
@@ -136,12 +140,15 @@ class RecRApp(
         stations = self.manager.get_stations()
         settings = self.manager.load_settings()
         self._restore_output_dir(settings)
+        self._restore_window_state(settings)
 
-        self.theme_var = tk.StringVar(value=settings.get('theme', 'light'))
-        sv_ttk.set_theme(self.theme_var.get())
+        # 旧版の 'theme'（light/dark）は使わず、新しい 'ui_theme' だけを見る（無ければモダン）
+        self.theme_var = tk.StringVar(value=theme.normalize_name(settings.get('ui_theme')))
+        self.colors = theme.apply(self.root, self.theme_var.get())
         self._current_programs = []
 
-        self.eq_mode_var = tk.StringVar(value=settings.get('eq_mode', 'spectrum'))
+        # 初期設定はVUメーター。自分でスペクトラムを選んで保存した人はそのまま
+        self.eq_mode_var = tk.StringVar(value=settings.get('eq_mode', 'peak'))
         self.prevent_sleep_var = tk.BooleanVar(value=settings.get('prevent_sleep', True))
         self.filename_pattern_var = tk.StringVar(
             value=settings.get('recording_filename_pattern', self.manager.DEFAULT_FILENAME_PATTERN)
@@ -153,11 +160,8 @@ class RecRApp(
         else:
             default_station = "NHK-FM" if "NHK-FM" in stations else (stations[0] if stations else "")
         self.default_station_var = tk.StringVar(value=default_station)
-        # 「再生中」「録音タブでの手動録音対象」「番組表タブで閲覧中」は、それぞれ別の局を
-        # 同時に扱えるよう独立した変数にする（連動させると、何を聞いていて何を録音していて
-        # 何の番組表を見ているか分からなくなるため）
-        self.playback_station_var = tk.StringVar(value=default_station)
-        self.recording_station_var = tk.StringVar(value=default_station)
+        # 局は上部バーの1か所で選ぶ（番組表・再生・録音で共通）。再生中・録音中に変えても、
+        # 音声と録音は始めたときの局のまま続く（_playing_station / _manual_recording_station）
         self.schedule_station_var = tk.StringVar(value=default_station)
         self.schedule_mode_var = tk.StringVar(value='upcoming')
         self.schedule_font_size_var = tk.StringVar(
@@ -205,15 +209,17 @@ class RecRApp(
         self._radiru_refresh_check_job = None
         self._radiru_refresh_in_progress = False
         # 局名 -> {'title', 'start_dt', 'end_dt'}。手動・予約を問わず、現在進行中の
-        # 全ての録音を右上のパネルに表示するための情報
+        # 全ての録音を「録音中の帯」に表示するための情報
         self._active_recordings = {}
         # "局名|ft" -> {'station', 'title', 'done', 'total'}。進行中のタイムフリー
-        # ダウンロードを右上のパネルに進捗付きで表示するための情報
+        # ダウンロードを「録音中の帯」に進捗付きで表示するための情報
         self._active_downloads = {}
         # ダウンロードの進捗ラベルを、パネル全体を再構築せず直接書き換えるための参照
         self._download_progress_labels = {}
         self._tray_icon = None
         self._tray_hint_shown = settings.get('tray_hint_shown', False)
+        self.launch_at_login_var = tk.BooleanVar(value=settings.get('launch_at_login', False))
+        self._sync_launch_at_login()
         self._sleep_prevented = False
         # (予約ID, 対象日) -> {'attempts': 連続して再開に失敗した回数, 'had_data': これまでに
         # 一部でも録音できたか}。開始失敗・途中中断した予約録音を番組終了まで再開し続ける
@@ -229,6 +235,7 @@ class RecRApp(
         # 応答なしで止まっていたとみなして取り逃しの回収を前倒しする
         self._last_reservation_check_at = None
         self.setup_ui()
+        self._restore_last_tab(settings)
         self._setup_area_watch()
         self._setup_disk_watch()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close_button)
@@ -247,91 +254,6 @@ class RecRApp(
         # 起動直後は番組表の自動更新などと重ならないよう少し待ってから始める
         self._missed_recovery_job = self.root.after(60 * 1000, self._schedule_missed_reservation_recovery)
         self._refresh_notice()
-
-    def setup_ui(self):
-        """ユーザーインターフェースをセットアップ"""
-        self.setup_top_bar(self.root)
-
-        notebook = ttk.Notebook(self.root)
-        notebook.pack(fill=tk.BOTH, expand=True)
-
-        record_tab = ttk.Frame(notebook)
-        schedule_tab = ttk.Frame(notebook)
-        reservation_tab = ttk.Frame(notebook)
-        freeword_tab = ttk.Frame(notebook)
-        files_tab = ttk.Frame(notebook)
-        notebook.add(record_tab, text="録音")
-        notebook.add(schedule_tab, text="番組表")
-        notebook.add(reservation_tab, text="予約録音")
-        notebook.add(freeword_tab, text="フリーワード")
-        notebook.add(files_tab, text="保存先フォルダ")
-
-        self.setup_record_tab(record_tab)
-        self.setup_schedule_tab(schedule_tab)
-        self.setup_reservation_tab(reservation_tab)
-        self.setup_freeword_tab(freeword_tab)
-        self.setup_files_tab(files_tab)
-        self.setup_menu()
-
-    def setup_top_bar(self, parent):
-        """タブ切り替えに関わらず常に表示される上部バー
-        （ステーション選択・ライブ再生の開始/停止・イコライザー）をセットアップ
-        """
-        top_bar = ttk.Frame(parent, padding=(10, 8))
-        top_bar.pack(side=tk.TOP, fill=tk.X)
-
-        # 現在進行中の録音（手動・予約を問わず）を右端に一覧表示するパネル
-        self.active_recordings_frame = ttk.Frame(top_bar)
-        self.active_recordings_frame.pack(side=tk.RIGHT, anchor=tk.N, padx=(10, 0))
-
-        ttk.Label(top_bar, text="ステーション：").pack(side=tk.LEFT)
-        top_bar_station_combo = ttk.Combobox(
-            top_bar,
-            textvariable=self.playback_station_var,
-            values=self.manager.get_stations(),
-            state="readonly",
-            width=14
-        )
-        top_bar_station_combo.pack(side=tk.LEFT, padx=(5, 15))
-        self.top_bar_station_combo = top_bar_station_combo
-
-        self.play_button = ttk.Button(
-            top_bar,
-            text="▶ 再生",
-            command=self.start_playback
-        )
-        self.play_button.pack(side=tk.LEFT, padx=5)
-
-        self.play_stop_button = ttk.Button(
-            top_bar,
-            text="■ 再生停止",
-            command=self.stop_playback,
-            state=tk.DISABLED
-        )
-        self.play_stop_button.pack(side=tk.LEFT, padx=5)
-
-        # グラフィックイコライザー（LEDセグメント＋ピークホールド付きのVUメーター風表示）
-        # 「マルチバンド（スペクトラム）」「ピークメーター（全体音量を1本で表示）」を
-        # 設定＞イコライザー表示 から切り替え可能（_rebuild_eq_meterが実体を作り直す）
-        self.EQ_WIDTH = 200
-        self.EQ_HEIGHT = 40
-        self.EQ_NUM_SEGMENTS = 10
-        self.EQ_PEAK_HOLD_HEIGHT = 2
-        self._eq_segment_gap = 1
-        self._eq_band_gap = 3
-        self._eq_off_color = "#262626"
-
-        # 筐体風の黒縁でCanvasを囲み、機材然とした見た目にする
-        eq_bezel = tk.Frame(top_bar, background="#000000", padx=3, pady=3)
-        eq_bezel.pack(side=tk.LEFT, padx=(15, 0))
-        self.eq_canvas = tk.Canvas(
-            eq_bezel, width=self.EQ_WIDTH, height=self.EQ_HEIGHT,
-            background="#141414", highlightthickness=0
-        )
-        self.eq_canvas.pack()
-
-        self._eq_update_job = None
-        self._rebuild_eq_meter()
 
 
 _ERROR_ALREADY_EXISTS = 183
@@ -483,8 +405,14 @@ def main():
         f"（{'exe' if getattr(sys, 'frozen', False) else 'Python ' + sys.version.split()[0]}）"
     )
     root = tk.Tk()
+    # ログイン時の自動起動（utils/autostart.py）では、ウィンドウを一瞬も出さずにトレイへ入れる
+    in_tray = autostart.TRAY_ARG in sys.argv[1:]
+    if in_tray:
+        root.withdraw()
     _install_exception_logging(root)
     app = RecRApp(root)
+    if in_tray:
+        app.start_in_tray()
     _install_freeze_trace(root)
     root.mainloop()
     faulthandler.cancel_dump_traceback_later()

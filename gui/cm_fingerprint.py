@@ -104,82 +104,94 @@ class CmFingerprintMixin:
             parts.append("タイムフリー取得中")
         return "・".join(parts) or None
 
-    def _open_cm_fp_dialog(self):
-        """メニュー「設定」→「CMフィンガープリント取得...」: 設定と状態の表示、今すぐ取得・停止"""
+    def _open_cm_fp_dialog(self, parent=None):
+        """設定画面のボタン（またはメニュー）から開く: CMフィンガープリント取得の設定と状態、今すぐ取得・停止
+
+        parent: 設定画面から開いたときの設定画面。閉じると操作が設定画面に戻る
+        """
         settings = self.manager.load_settings()
         collector = self.cm_fp_collector
         current = dict(collector.settings)
         current.update({k: settings[k] for k in current if k in settings})
 
-        dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
-        dialog.title("CMフィンガープリント取得")
-        dialog.transient(self.root)
-        dialog.resizable(False, False)
+        dialog, frame, buttons = self._create_dialog(
+            "CMフィンガープリント取得", "CMフィンガープリント取得",
+            # メニューから開いたときは、これまでどおり開いたままアプリを操作できる
+            modal=parent is not None, parent=parent
+        )
+        frame.columnconfigure(0, minsize=150)
+        row = 0
 
-        frame = ttk.Frame(dialog, padding=15)
-        frame.pack(fill=tk.BOTH, expand=True)
+        def full_row(widget, pady=4):
+            nonlocal row
+            widget.grid(row=row, column=0, columnspan=2, sticky=tk.W, pady=pady)
+            row += 1
 
-        ttk.Label(
+        def field(label, widget):
+            nonlocal row
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky=tk.W, pady=4)
+            widget.grid(row=row, column=1, sticky=tk.W, pady=4)
+            row += 1
+
+        full_row(ttk.Label(
             frame,
-            text="CMカットの準備として、予約が入っている局（NHKを除く）の放送を\n"
-                 "タイムフリーで取得し、音声の指紋を保存します。\n"
-                 "録音・タイムフリー取得・聴き逃し取得の間は止まり、終わると再開します。",
-            justify=tk.LEFT
-        ).pack(anchor=tk.W, pady=(0, 10))
+            text="CMカットの準備として、予約が入っている局（NHKを除く）の放送をタイムフリーで取得し、"
+                 "音声の指紋を保存します。録音・タイムフリー取得・聴き逃し取得の間は止まり、終わると再開します。",
+            style="Sub.TLabel", wraplength=600, justify=tk.LEFT
+        ), pady=(0, 8))
 
         enabled_var = tk.BooleanVar(value=bool(current['cm_fp_enabled']))
-        ttk.Checkbutton(frame, text="毎日自動で取得する", variable=enabled_var).pack(anchor=tk.W)
+        full_row(ttk.Checkbutton(frame, text="毎日自動で取得する", variable=enabled_var))
 
-        time_row = ttk.Frame(frame)
-        time_row.pack(anchor=tk.W, pady=(8, 0))
-        ttk.Label(time_row, text="開始時刻: ").pack(side=tk.LEFT)
         time_frame, hour_var, minute_var = self._create_time_selectors(
-            time_row, initial=current['cm_fp_time']
+            frame, initial=current['cm_fp_time']
         )
-        time_frame.pack(side=tk.LEFT)
+        field("開始時刻", time_frame)
 
         window_row = ttk.Frame(frame)
-        window_row.pack(anchor=tk.W, pady=(8, 0))
-        ttk.Label(window_row, text="取得する時間帯: ").pack(side=tk.LEFT)
         hours = [str(h) for h in range(5, 30)]
         window_start_var = tk.StringVar(value=str(current['cm_fp_window_start']))
         window_end_var = tk.StringVar(value=str(current['cm_fp_window_end']))
         ttk.Combobox(
             window_row, textvariable=window_start_var, values=hours, state="readonly", width=3
         ).pack(side=tk.LEFT)
-        ttk.Label(window_row, text="時 〜 ").pack(side=tk.LEFT, padx=(4, 4))
+        ttk.Label(window_row, text="時 〜").pack(side=tk.LEFT, padx=(4, 10))
         ttk.Combobox(
             window_row, textvariable=window_end_var, values=hours, state="readonly", width=3
         ).pack(side=tk.LEFT)
-        ttk.Label(window_row, text="時（24時以降は翌日。例: 27時 = 翌3時）").pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Label(window_row, text="時").pack(side=tk.LEFT, padx=(4, 0))
+        field("取得する時間帯", window_row)
+        full_row(ttk.Label(frame, text="24時以降は翌日（27時 = 翌3時）。", style="Sub.TLabel"), pady=(0, 4))
 
         retention_row = ttk.Frame(frame)
-        retention_row.pack(anchor=tk.W, pady=(8, 0))
-        ttk.Label(retention_row, text="指紋の保存期間: ").pack(side=tk.LEFT)
         retention_var = tk.StringVar(value=str(current['cm_fp_retention_days']))
         ttk.Combobox(
             retention_row, textvariable=retention_var,
             values=["7", "14", "21", "28", "42", "56", "90"], state="readonly", width=4
         ).pack(side=tk.LEFT)
         ttk.Label(retention_row, text="日").pack(side=tk.LEFT, padx=(4, 0))
+        field("指紋の保存期間", retention_row)
 
         keep_audio_var = tk.BooleanVar(value=bool(current['cm_fp_keep_audio']))
-        ttk.Checkbutton(
+        full_row(ttk.Checkbutton(
             frame, text="取得した音声も保存する（調整用。1局1時間あたり約20MB）",
             variable=keep_audio_var
-        ).pack(anchor=tk.W, pady=(8, 0))
+        ))
 
         chapter_auto_var = tk.BooleanVar(value=bool(self.cm_chapterer.settings['cm_chapter_auto']))
-        ttk.Checkbutton(
+        full_row(ttk.Checkbutton(
             frame, text="録音にCMチャプターを自動で付ける（録音直後と、放送から3日後にもう一度）",
             variable=chapter_auto_var
-        ).pack(anchor=tk.W, pady=(8, 0))
+        ))
 
+        # 状態は、選択の塗りの色の箱に出す（動作中は1秒ごとに変わる）
+        status_box = ttk.Frame(frame, style="Strip.TFrame", padding=(12, 8))
+        status_box.grid(row=row, column=0, columnspan=2, sticky=tk.EW, pady=(10, 0))
+        row += 1
         status_var = tk.StringVar()
-        ttk.Label(frame, textvariable=status_var, foreground="#3a6ea5").pack(anchor=tk.W, pady=(12, 0))
+        ttk.Label(status_box, textvariable=status_var, style="Strip.TLabel").pack(anchor=tk.W)
         chapter_status_var = tk.StringVar()
-        ttk.Label(frame, textvariable=chapter_status_var, foreground="#3a6ea5").pack(anchor=tk.W)
+        ttk.Label(status_box, textvariable=chapter_status_var, style="Strip.TLabel").pack(anchor=tk.W)
 
         def refresh_status():
             if not dialog.winfo_exists():
@@ -239,18 +251,15 @@ class CmFingerprintMixin:
         def on_stop():
             collector.stop("停止ボタン")
 
-        button_frame = ttk.Frame(frame)
-        button_frame.pack(pady=(15, 0))
-        run_button = ttk.Button(button_frame, text="今すぐ取得", command=on_run_now)
-        run_button.pack(side=tk.LEFT, padx=5)
-        stop_button = ttk.Button(button_frame, text="停止", command=on_stop)
-        stop_button.pack(side=tk.LEFT, padx=5)
+        run_button = ttk.Button(buttons, text="今すぐ取得", command=on_run_now)
+        run_button.pack(side=tk.LEFT)
+        stop_button = ttk.Button(buttons, text="停止", command=on_stop)
+        stop_button.pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(
-            button_frame, text="ログフォルダを開く", command=lambda: os.startfile(str(LOG_DIR))
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="保存", command=on_save).pack(side=tk.LEFT, padx=5)
-        ttk.Button(button_frame, text="閉じる", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
+            buttons, text="ログフォルダを開く", command=lambda: os.startfile(str(LOG_DIR))
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        self._add_dialog_buttons(buttons, "保存", on_save, dialog.destroy, cancel_text="閉じる")
 
         refresh_status()
-        self._center_dialog_over_parent(dialog)
-        dialog.deiconify()
+        self._show_dialog(dialog, scrim=False)
+        return dialog
