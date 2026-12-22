@@ -8,6 +8,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
+from utils import autostart
+
 # 録音ファイル名の形式（設定の値 → 画面の名前、例）
 FILENAME_PATTERNS = {
     'station_datetime': ("局名_日付_時刻", "NHK-FM_20260903_143000"),
@@ -178,6 +180,12 @@ class SettingsDialogMixin:
         field(right, "CMカット", ttk.Button(
             right, text="CMフィンガープリント…", command=lambda: self._open_cm_fp_dialog(parent=dialog)
         ))
+        launch_at_login_var = tk.BooleanVar(value=self.launch_at_login_var.get())
+        full_row(right, ttk.Checkbutton(
+            right, text="Windowsのログイン時に起動する（タスクトレイに入れておく）",
+            variable=launch_at_login_var,
+            state=tk.NORMAL if autostart.is_supported() else tk.DISABLED,
+        ))
 
         def on_save():
             numbers = {}
@@ -211,6 +219,7 @@ class SettingsDialogMixin:
                 'default_station': default_station_var.get(),
                 'downloads': numbers['downloads'],
                 'eq_mode': eq_var.get(),
+                'launch_at_login': launch_at_login_var.get(),
             })
             dialog.destroy()
 
@@ -237,6 +246,7 @@ class SettingsDialogMixin:
             ('auto_recover', self.auto_recover_missed_var, self._on_auto_recover_missed_changed),
             ('default_station', self.default_station_var, self._on_default_station_changed),
             ('eq_mode', self.eq_mode_var, self._on_eq_mode_changed),
+            ('launch_at_login', self.launch_at_login_var, self._on_launch_at_login_changed),
         )
         for key, var, handler in by_variable:
             if key in values and var.get() != values[key]:

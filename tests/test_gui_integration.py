@@ -1572,6 +1572,7 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
         ("prevent_sleep_var", False, "_on_prevent_sleep_changed"),
         ("auto_recover_missed_var", False, "_on_auto_recover_missed_changed"),
         ("schedule_font_size_var", "large", "_on_schedule_font_size_changed"),
+        ("launch_at_login_var", True, "_on_launch_at_login_changed"),
     ]
     for name, value, handler in by_variable:
         assert getattr(app, name).get() != value, name
@@ -2248,3 +2249,17 @@ def test_guide_legend_shows_only_on_the_guide_tab(app):
     assert app.legend_label.cget("text") == ""
     app.select_tab("schedule")
     assert app.legend_label.cget("text")
+
+
+def test_start_in_tray_hides_window_and_shows_tray_icon(app, monkeypatch):
+    """ログイン時の自動起動（--tray）: ウィンドウを出さずトレイに入れ、トレイから戻せる"""
+    shown = []
+    monkeypatch.setattr(app, "_show_tray_icon", lambda: shown.append(True))
+    monkeypatch.setattr(app, "_hide_tray_icon", lambda: None)
+    app.root.deiconify()
+    app.start_in_tray()
+    assert shown == [True]
+    assert app.root.state() == "withdrawn"
+    app._restore_window()
+    assert app.root.state() == "normal"
+    app.root.withdraw()

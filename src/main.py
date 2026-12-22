@@ -19,6 +19,7 @@ import time
 # 親ディレクトリをパスに追加してインポート
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from utils import autostart
 from utils.app_logger import LOG_DIR, setup_logging
 from utils.cm_detect import CmChapterer
 from utils.cm_fingerprint import FingerprintCollector
@@ -216,6 +217,8 @@ class RecRApp(
         self._download_progress_labels = {}
         self._tray_icon = None
         self._tray_hint_shown = settings.get('tray_hint_shown', False)
+        self.launch_at_login_var = tk.BooleanVar(value=settings.get('launch_at_login', False))
+        self._sync_launch_at_login()
         self._sleep_prevented = False
         # (予約ID, 対象日) -> {'attempts': 連続して再開に失敗した回数, 'had_data': これまでに
         # 一部でも録音できたか}。開始失敗・途中中断した予約録音を番組終了まで再開し続ける
@@ -400,8 +403,14 @@ def main():
         f"（{'exe' if getattr(sys, 'frozen', False) else 'Python ' + sys.version.split()[0]}）"
     )
     root = tk.Tk()
+    # ログイン時の自動起動（utils/autostart.py）では、ウィンドウを一瞬も出さずにトレイへ入れる
+    in_tray = autostart.TRAY_ARG in sys.argv[1:]
+    if in_tray:
+        root.withdraw()
     _install_exception_logging(root)
     app = RecRApp(root)
+    if in_tray:
+        app.start_in_tray()
     _install_freeze_trace(root)
     root.mainloop()
     faulthandler.cancel_dump_traceback_later()

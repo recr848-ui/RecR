@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw
 import pystray
 
 from gui.theme import TRAY
+from utils import autostart
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,29 @@ class TrayMixin:
             return
         self._tray_icon.icon = self._create_tray_image()
         self._tray_icon.title = self._tray_title()
+
+    def start_in_tray(self):
+        """ログイン時の自動起動（--tray付き）: ウィンドウを出さずにタスクトレイに入れておく"""
+        self.root.withdraw()
+        self._show_tray_icon()
+
+    def _sync_launch_at_login(self, show_error=False):
+        """「ログイン時に起動する」の設定に合わせて、Windowsのスタートアップ登録を揃える
+
+        起動時にも呼び、exeを移動していたら今の場所で登録し直す。
+        """
+        try:
+            autostart.sync(self.launch_at_login_var.get())
+        except OSError as e:
+            logger.exception("ログイン時の起動の登録・削除に失敗しました")
+            if show_error:
+                messagebox.showerror(
+                    "設定", f"ログイン時の起動の設定を変更できませんでした:\n{e}"
+                )
+
+    def _on_launch_at_login_changed(self):
+        self.manager.save_settings({'launch_at_login': self.launch_at_login_var.get()})
+        self._sync_launch_at_login(show_error=True)
 
     def _notify_via_tray(self, title, message):
         """タスクトレイアイコン経由でバルーン通知を出す（アイコン未表示なら何もしない）"""
