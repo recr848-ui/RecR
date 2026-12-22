@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from utils import reservation_logic as rl
 
@@ -264,3 +264,33 @@ def test_sort_datetime_keeps_past_and_late_night_once_reservations_in_place():
     once = {"repeat": "once", "date_iso": "2026-09-08", "start": "01:00", "end": "02:00"}
     assert sort_dt(once, now=now) == datetime(2026, 9, 8, 1, 0)
     assert sort_dt({"repeat": "once"}, now=now) == datetime.max
+
+
+# --- upcoming_reservations ---------------------------------------------------
+
+def test_upcoming_reservations_lists_future_enabled_ones_in_start_order():
+    now = datetime(2026, 12, 16, 20, 0)  # 水曜
+    later = {"date_iso": "2026-12-16", "start": "22:00", "end": "23:00", "title": "後"}
+    sooner = {"date_iso": "2026-12-16", "start": "21:00", "end": "21:30", "title": "先"}
+    past = {"date_iso": "2026-12-16", "start": "18:00", "end": "19:00"}
+    airing = {"date_iso": "2026-12-16", "start": "19:30", "end": "20:30"}
+    disabled = {"date_iso": "2026-12-16", "start": "21:00", "end": "22:00", "enabled": False}
+    result = rl.upcoming_reservations([later, past, airing, disabled, sooner], now=now)
+    assert [r for _, _, r in result] == [sooner, later]
+    assert result[0][:2] == (datetime(2026, 12, 16, 21, 0), datetime(2026, 12, 16, 21, 30))
+
+
+def test_upcoming_reservations_weekly_already_started_moves_to_next_week():
+    now = datetime(2026, 12, 16, 20, 0)  # 水曜
+    weekly = {"repeat": "weekly", "weekday": 2, "start": "19:30", "end": "20:30"}
+    [(start_dt, end_dt, _)] = rl.upcoming_reservations([weekly], now=now)
+    assert start_dt == datetime(2026, 12, 23, 19, 30)
+    assert end_dt == datetime(2026, 12, 23, 20, 30)
+
+
+def test_upcoming_reservations_within_limits_how_far_ahead():
+    now = datetime(2026, 12, 16, 20, 0)
+    soon = {"date_iso": "2026-12-16", "start": "21:59", "end": "23:00"}
+    far = {"date_iso": "2026-12-16", "start": "22:01", "end": "23:00"}
+    result = rl.upcoming_reservations([soon, far], now=now, within=timedelta(hours=2))
+    assert [r for _, _, r in result] == [soon]

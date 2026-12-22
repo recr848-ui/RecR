@@ -1,20 +1,54 @@
 """ウィンドウを閉じたときのタスクトレイ常駐とアプリ終了"""
 
 from tkinter import messagebox
+from datetime import datetime, timedelta
+import ctypes
 import logging
+import re
+import sys
 
 from PIL import Image, ImageDraw
 import pystray
 
 from gui.theme import TRAY
-from utils import autostart
+from utils import autostart, reservation_logic
 
 logger = logging.getLogger(__name__)
 
 
+# Windowsのトレイのツールチップは127文字まで（超えるとpystrayがエラーになる）
+TRAY_TIP_MAX = 127
+SEPARATOR = pystray.Menu.SEPARATOR
+
+
+def _shorten(text, limit=24):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _menu_text(text):
+    """Windowsのメニューでは & が下線の印になるため、文字として出すには && にする"""
+    return text.replace("&", "&&")
+
+
+def _title_bar_visible(x, y, width):
+    """ウィンドウの上の辺（タイトルバー）が、いまの画面のどこかに見えるか"""
+    if sys.platform != "win32":
+        return True
+    metrics = ctypes.windll.user32.GetSystemMetrics
+    # SM_XVIRTUALSCREEN/SM_YVIRTUALSCREEN/SM_CXVIRTUALSCREEN/SM_CYVIRTUALSCREEN: 全モニターを合わせた範囲
+    left, top, screen_width, screen_height = (metrics(i) for i in (76, 77, 78, 79))
+    margin = 100
+    return (x + width > left + margin and x < left + screen_width - margin
+            and top <= y < top + screen_height - margin)
+
+
 class TrayMixin:
+    # 終了するとき、この時間内に始まる予約があれば知らせる
+    QUIT_WARN_WITHIN = timedelta(hours=2)
+
     def on_close_button(self):
         """ウィンドウの×ボタン: アプリを終了せず、タスクトレイへ最小化する"""
+        self._save_window_state()
         self.root.withdraw()
         self._show_tray_icon()
         if not self._tray_hint_shown:
@@ -37,23 +71,73 @@ class TrayMixin:
         draw.ellipse((size * 0.32, size * 0.32, size * 0.68, size * 0.68), fill=TRAY["hole"])
         return image
 
+    def _reservation_line(self, start_dt, end_dt, reservation, now):
+        """「今日 22:00–23:00 NHK-FM「〇〇」」"""
+        days = (start_dt.date() - now.date()).days
+        if days == 0:
+            day = "今日"
+        elif days == 1:
+            day = "明日"
+        else:
+            day = self._date_label(start_dt.date())
+        title = _shorten(reservation.get('title') or "番組名なし")
+        return (f"{day} {start_dt:%H:%M}–{end_dt:%H:%M} "
+                f"{reservation.get('station', '')}「{title}」")
+
+    def _next_reservation_text(self, now=None):
+        """「次：今日 22:00–23:00 NHK-FM「〇〇」」（同じ時刻に始まる予約が他にもあれば「ほか○件」）"""
+        now = now or datetime.now()
+        upcoming = reservation_logic.upcoming_reservations(self.manager.load_reservations(), now=now)
+        if not upcoming:
+            return "次の予約はありません"
+        start_dt, end_dt, reservation = upcoming[0]
+        text = f"次：{self._reservation_line(start_dt, end_dt, reservation, now)}"
+        same_time = sum(1 for other_start, _, _ in upcoming[1:] if other_start == start_dt)
+        if same_time:
+            text += f" ほか{same_time}件"
+        return text
+
     def _tray_title(self):
-        """タスクトレイアイコンのツールチップ文字列（録音中ならその局名を含める）"""
+        """タスクトレイアイコンのツールチップ（録音中ならその局名と、次の予約）"""
         if self._active_recordings:
-            stations = "、".join(sorted(self._active_recordings))
-            return f"RecR - 録音中（{stations}）"
-        return "RecR - ラジコ録音アプリ"
+            head = f"RecR - 録音中（{'、'.join(sorted(self._active_recordings))}）"
+        else:
+            head = "RecR"
+        return f"{head}\n{self._next_reservation_text()}"[:TRAY_TIP_MAX]
+
+    def _tray_action(self, handler):
+        """トレイメニューの処理。pystrayのコールバックは専用スレッドで呼ばれるため、
+        Tkの操作はafter経由でメインスレッドに渡す"""
+        return lambda icon, item: self.root.after(0, handler)
+
+    def _build_tray_menu(self):
+        """右クリックのメニュー: 次の予約（見るだけ）／録音の停止（録音中だけ）／表示する／
+        録音保存先フォルダを開く／終了する"""
+        item = pystray.MenuItem
+        items = [item(_menu_text(self._next_reservation_text()), None, enabled=False), SEPARATOR]
+        if self._active_recordings:
+            for station, info in sorted(self._active_recordings.items()):
+                title = info.get('title')
+                label = f"録音を停止：{station}" + (f"「{_shorten(title)}」" if title else "")
+                items.append(item(
+                    _menu_text(label),
+                    self._tray_action(lambda s=station: self._stop_recording_by_station(s)),
+                ))
+            items.append(SEPARATOR)
+        items += [
+            item("表示する", self._on_tray_restore, default=True),
+            item("録音保存先フォルダを開く", self._tray_action(self._open_output_folder)),
+            SEPARATOR,
+            item("終了する", self._on_tray_quit),
+        ]
+        return pystray.Menu(*items)
 
     def _show_tray_icon(self):
         """タスクトレイアイコンを表示する（未生成なら生成する）"""
         if self._tray_icon is not None:
             return
-        menu = pystray.Menu(
-            pystray.MenuItem("表示", self._on_tray_restore, default=True),
-            pystray.MenuItem("終了", self._on_tray_quit),
-        )
         self._tray_icon = pystray.Icon(
-            "RecR", self._create_tray_image(), self._tray_title(), menu
+            "RecR", self._create_tray_image(), self._tray_title(), self._build_tray_menu()
         )
         self._tray_icon.run_detached()
 
@@ -64,16 +148,68 @@ class TrayMixin:
             self._tray_icon = None
 
     def _update_tray_icon_state(self):
-        """録音の開始/終了に合わせて、表示中のタスクトレイアイコンの見た目とツールチップを更新する"""
+        """録音の開始/終了と毎分の更新で、表示中のタスクトレイアイコンの見た目・ツールチップ・
+        メニューを今の状態に合わせる"""
         if self._tray_icon is None:
             return
-        self._tray_icon.icon = self._create_tray_image()
-        self._tray_icon.title = self._tray_title()
+        try:
+            self._tray_icon.icon = self._create_tray_image()
+            self._tray_icon.title = self._tray_title()
+            self._tray_icon.menu = self._build_tray_menu()
+        except Exception:
+            logger.exception("タスクトレイアイコンの更新に失敗しました")
 
     def start_in_tray(self):
         """ログイン時の自動起動（--tray付き）: ウィンドウを出さずにタスクトレイに入れておく"""
         self.root.withdraw()
         self._show_tray_icon()
+
+    def _save_window_state(self):
+        """ウィンドウの大きさ・位置・最大化・開いているタブを保存する（次の起動で元に戻す）
+
+        ×ボタンでトレイに入れるときと終了するときに呼ぶ。最大化中は、戻したときの
+        大きさが分からないため、前に保存した大きさ・位置をそのまま残す。
+        """
+        values = {'last_tab': getattr(self, '_current_tab', None)}
+        try:
+            state = self.root.state()
+            if state == 'zoomed':
+                values['window_zoomed'] = True
+            elif state == 'normal':
+                values['window_zoomed'] = False
+                values['window_geometry'] = self.root.wm_geometry()
+        except Exception:
+            logger.exception("ウィンドウの状態を取得できませんでした")
+        self.manager.save_settings(values)
+
+    def _restore_window_state(self, settings):
+        """前回保存したウィンドウの大きさ・位置・最大化を戻す
+
+        画面の構成が変わって（外部モニターを外したなど）見えない位置になる場合は、位置は戻さない。
+        トレイに入れたまま起動したときは、最大化は最初に表示したときに行う（_apply_pending_zoom）。
+        """
+        match = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", settings.get('window_geometry') or "")
+        if match:
+            width, height, x, y = map(int, match.groups())
+            if width >= 400 and height >= 300:
+                if _title_bar_visible(x, y, width):
+                    self.root.geometry(f"{width}x{height}+{x}+{y}")
+                else:
+                    self.root.geometry(f"{width}x{height}")
+        self._pending_zoom = bool(settings.get('window_zoomed'))
+        if self.root.state() != 'withdrawn':
+            self._apply_pending_zoom()
+
+    def _restore_last_tab(self, settings):
+        tab = settings.get('last_tab')
+        if tab in self._tab_frames:
+            self.select_tab(tab)
+
+    def _apply_pending_zoom(self):
+        """トレイに入れたまま起動したときは、最初に表示したときに最大化する"""
+        if getattr(self, '_pending_zoom', False):
+            self._pending_zoom = False
+            self.root.state('zoomed')
 
     def _sync_launch_at_login(self, show_error=False):
         """「ログイン時に起動する」の設定に合わせて、Windowsのスタートアップ登録を揃える
@@ -112,34 +248,48 @@ class TrayMixin:
     def _restore_window(self):
         self._hide_tray_icon()
         self.root.deiconify()
+        self._apply_pending_zoom()
         self.root.lift()
         self.root.focus_force()
 
     def _on_tray_quit(self, icon=None, item=None):
-        """タスクトレイメニューの「終了」選択時: アプリを終了する"""
+        """タスクトレイメニューの「終了する」選択時: アプリを終了する"""
         self.root.after(0, self.quit_app)
 
     def quit_app(self):
         """アプリを終了する（メニューの「終了」、またはタスクトレイの「終了」から呼ばれる）
 
-        録音中であれば、中断されることを確認してから終了する。
-        了承が得られたら、再生中・録音中の処理を停止してから終了する
+        録音中・取得中のとき、またはQUIT_WARN_WITHIN以内に始まる予約があるときは、
+        確かめてから終了する。了承が得られたら、再生中・録音中の処理を停止してから終了する
         """
-        if self._active_recordings or self._active_downloads:
-            parts = []
-            if self._active_recordings:
-                parts.append(f"録音中（{'、'.join(sorted(self._active_recordings))}）")
-            if self._active_downloads:
-                titles = "、".join(
-                    f"{e['station']}「{e['title']}」" for e in self._active_downloads.values()
-                )
-                parts.append(f"タイムフリー取得中（{titles}）")
-            if not messagebox.askyesno(
-                "終了確認",
-                f"現在{'・'.join(parts)}です。\n"
-                "終了すると中断されます。終了してもよろしいですか？"
-            ):
-                return
+        lines = []
+        parts = []
+        if self._active_recordings:
+            parts.append(f"録音中（{'、'.join(sorted(self._active_recordings))}）")
+        if self._active_downloads:
+            titles = "、".join(
+                f"{e['station']}「{e['title']}」" for e in self._active_downloads.values()
+            )
+            parts.append(f"タイムフリー取得中（{titles}）")
+        if parts:
+            lines.append(f"現在{'・'.join(parts)}です。\n終了すると中断されます。")
+        now = datetime.now()
+        upcoming = reservation_logic.upcoming_reservations(
+            self.manager.load_reservations(), now=now, within=self.QUIT_WARN_WITHIN
+        )
+        if upcoming:
+            hours = int(self.QUIT_WARN_WITHIN.total_seconds() // 3600)
+            if lines:
+                lines.append("")
+            lines.append(f"{hours}時間以内に始まる予約があります。終了すると録音されません。")
+            lines += [f"・{self._reservation_line(*entry, now)}" for entry in upcoming[:3]]
+            if len(upcoming) > 3:
+                lines.append(f"ほか{len(upcoming) - 3}件")
+        if lines and not messagebox.askyesno(
+            "終了確認", "\n".join(lines) + "\n\n終了してもよろしいですか？"
+        ):
+            return
+        self._save_window_state()
         self._hide_tray_icon()
         if self._eq_update_job:
             self.root.after_cancel(self._eq_update_job)

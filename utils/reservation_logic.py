@@ -150,6 +150,33 @@ def reservation_sort_datetime(reservation, now=None):
     return start_dt
 
 
+def upcoming_reservations(reservations, now=None, within=None):
+    """これから始まる有効な予約を、開始の早い順に [(開始, 終了, 予約)] で返す
+
+    放送中・終わった回は含めない（毎週の予約は、今の回が始まっていれば次の週の回）。
+    within（timedelta）を指定すると、その時間内に始まるものだけにする。
+    """
+    now = now or datetime.now()
+    upcoming = []
+    for reservation in reservations:
+        if not reservation.get('enabled', True):
+            continue
+        occurrence = reservation_occurrence_program_dict(reservation, now=now)
+        if occurrence is None:
+            continue
+        start_dt, end_dt = program_air_window(occurrence)
+        if start_dt is None:
+            continue
+        if reservation.get('repeat') == 'weekly' and start_dt <= now:
+            start_dt += timedelta(days=7)
+            end_dt += timedelta(days=7)
+        if start_dt <= now or (within is not None and start_dt > now + within):
+            continue
+        upcoming.append((start_dt, end_dt, reservation))
+    upcoming.sort(key=lambda item: item[0])
+    return upcoming
+
+
 def reservation_is_overdue_pending(reservation, is_recording_active_fn, now=None):
     """予約が「待機中」のまま、録音終了予定時刻を過ぎてしまっているか
     （＝実行されるはずだったのに実行されなかった予約）を判定する

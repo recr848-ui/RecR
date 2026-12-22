@@ -140,6 +140,7 @@ class RecRApp(
         stations = self.manager.get_stations()
         settings = self.manager.load_settings()
         self._restore_output_dir(settings)
+        self._restore_window_state(settings)
 
         # 旧版の 'theme'（light/dark）は使わず、新しい 'ui_theme' だけを見る（無ければモダン）
         self.theme_var = tk.StringVar(value=theme.normalize_name(settings.get('ui_theme')))
@@ -234,6 +235,7 @@ class RecRApp(
         # 応答なしで止まっていたとみなして取り逃しの回収を前倒しする
         self._last_reservation_check_at = None
         self.setup_ui()
+        self._restore_last_tab(settings)
         self._setup_area_watch()
         self._setup_disk_watch()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close_button)

@@ -21,6 +21,7 @@ import tkinter as tk
 from datetime import datetime, timedelta
 from tkinter import messagebox, ttk
 
+import pystray
 import pytest
 
 from utils.radiko_manager import RadikoManager
@@ -2263,3 +2264,96 @@ def test_start_in_tray_hides_window_and_shows_tray_icon(app, monkeypatch):
     app._restore_window()
     assert app.root.state() == "normal"
     app.root.withdraw()
+
+
+def _add_reservation_starting_in(app, minutes, title, station="NHK-FM"):
+    start = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=minutes)
+    end = start + timedelta(minutes=30)
+    return app.manager.add_reservation({
+        'station': station, 'date_iso': start.strftime("%Y-%m-%d"),
+        'start': start.strftime("%H:%M"), 'end': end.strftime("%H:%M"),
+        'title': title, 'repeat': 'once',
+    })
+
+
+def test_quit_warns_about_reservation_starting_soon(app, monkeypatch):
+    """2時間以内に始まる予約があれば、終了する前に確かめる（いいえなら終了しない）"""
+    _add_reservation_starting_in(app, 30, "もうすぐの番組")
+    asked = []
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, message, **k: asked.append(message) or False)
+    app.quit_app()
+    assert len(asked) == 1
+    assert "もうすぐの番組" in asked[0] and "録音されません" in asked[0]
+    assert app._program_guide_refresh_job is not None
+
+
+def test_quit_does_not_ask_when_next_reservation_is_far(app, monkeypatch):
+    _add_reservation_starting_in(app, 3 * 60, "まだ先の番組")
+    asked = []
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: asked.append(a) or False)
+    app.quit_app()
+    assert asked == []
+    assert app._program_guide_refresh_job is None
+
+
+def test_tray_shows_next_reservation_and_recording_stop_items(app, monkeypatch):
+    """トレイのツールチップとメニューに次の予約を出し、録音中ならその停止を出す"""
+    assert app._next_reservation_text() == "次の予約はありません"
+    _add_reservation_starting_in(app, 90, "R&Bの時間")
+    _add_reservation_starting_in(app, 300, "後の番組")
+    assert app._next_reservation_text().startswith("次：")
+    assert "NHK-FM「R&Bの時間」" in app._tray_title()
+
+    app._active_recordings["TBSラジオ"] = {
+        'title': "録音中の番組", 'start_dt': datetime.now(), 'end_dt': datetime.now(),
+    }
+    labels = [item.text for item in app._build_tray_menu().items]
+    assert labels[0].startswith("次：") and "R&&Bの時間" in labels[0]
+    assert "録音を停止：TBSラジオ「録音中の番組」" in labels
+    assert labels[-4:] == ["表示する", "録音保存先フォルダを開く", pystray.Menu.SEPARATOR.text, "終了する"]
+
+    stopped = []
+    monkeypatch.setattr(app, "_stop_recording_by_station", lambda station: stopped.append(station))
+    stop_item = next(i for i in app._build_tray_menu().items if i.text.startswith("録音を停止"))
+    stop_item(None)
+    app.root.update()
+    assert stopped == ["TBSラジオ"]
+    app._active_recordings.clear()
+
+
+def test_tray_title_fits_windows_limit(app):
+    _add_reservation_starting_in(app, 60, "とても長い番組名" * 20)
+    app._active_recordings.update({f"局{i}": {'title': ""} for i in range(30)})
+    assert len(app._tray_title()) <= 127
+    app._active_recordings.clear()
+
+
+def test_window_size_position_and_tab_survive_restart(app, monkeypatch):
+    """ウィンドウの大きさ・位置・最大化・最後のタブを保存し、次の起動で戻す"""
+    monkeypatch.setattr("gui.tray._title_bar_visible", lambda x, y, width: True)
+    app.select_tab("reservation")
+    # monkeypatch.undo() はアプリの差し替え（設定ファイルの場所など）まで戻してしまうので使わない
+    with monkeypatch.context() as m:
+        m.setattr(app.root, "state", lambda *a: "normal")
+        m.setattr(app.root, "wm_geometry", lambda *a: "1200x700+40+30")
+        app._save_window_state()
+    saved = app.manager.load_settings()
+    assert saved['window_geometry'] == "1200x700+40+30" and saved['last_tab'] == "reservation"
+    app.manager.save_settings({'window_zoomed': True})
+
+    # テストのrootは隠したままで実際の大きさが変わらないため、指定した値を記録して確かめる
+    applied = []
+    monkeypatch.setattr(app.root, "geometry", lambda value=None: applied.append(value), raising=False)
+    restarted = _restart_app(app)
+    assert restarted._current_tab == "reservation"
+    assert applied[-1] == "1200x700+40+30"
+    # テストのrootは隠したままなので、最大化は最初に表示したときに行う
+    assert restarted._pending_zoom is True
+
+
+def test_off_screen_window_position_is_not_restored(app, monkeypatch):
+    monkeypatch.setattr("gui.tray._title_bar_visible", lambda x, y, width: False)
+    applied = []
+    monkeypatch.setattr(app.root, "geometry", lambda value=None: applied.append(value), raising=False)
+    app._restore_window_state({'window_geometry': "1000x650+5000+5000"})
+    assert applied == ["1000x650"]

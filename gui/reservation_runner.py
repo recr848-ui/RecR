@@ -103,6 +103,8 @@ class ReservationRunnerMixin:
             self._refresh_reservation_list()
         except Exception:
             logger.exception("予約一覧の再描画でエラーが発生しました")
+        # トレイのツールチップ・メニューの「次の予約」も、予約の時刻を過ぎたら次のものに変える
+        self._update_tray_icon_state()
         now = datetime.now()
         seconds_until_next_minute = 60 - now.second - now.microsecond / 1_000_000
         self._reservation_list_refresh_job = self.root.after(
