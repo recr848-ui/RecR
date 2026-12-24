@@ -21,3 +21,13 @@ def get_base_dir():
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
+
+
+def get_icon_path():
+    """アプリのアイコン（.ico）の場所を返す
+
+    アイコンは配布物に含まれる読み取り専用のファイルなので、保存データとは違い、
+    exeではその中身が展開される一時ディレクトリから読む（RecR.spec の datas）。
+    """
+    root = getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent.parent
+    return Path(root) / "icon" / "RecR_icon_B2_radio_wave.ico"

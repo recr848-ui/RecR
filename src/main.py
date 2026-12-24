@@ -23,7 +23,7 @@ from utils import autostart
 from utils.app_logger import LOG_DIR, setup_logging
 from utils.cm_detect import CmChapterer
 from utils.cm_fingerprint import FingerprintCollector
-from utils.paths import get_base_dir
+from utils.paths import get_base_dir, get_icon_path
 from utils.radiko_manager import RadikoManager
 from utils.radiru_manager import RadiruManager
 from gui import theme
@@ -388,10 +388,19 @@ def _install_freeze_trace(root):
     beat()
 
 
+def _set_window_icon(root):
+    """ウィンドウとタスクバーのアイコンを設定する（後から開くダイアログにも同じものが付く）"""
+    try:
+        root.iconbitmap(default=str(get_icon_path()))
+    except tk.TclError:
+        logger.exception("ウィンドウのアイコンを設定できませんでした")
+
+
 def main():
     if not _acquire_single_instance_lock():
         root = tk.Tk()
         root.withdraw()
+        _set_window_icon(root)
         messagebox.showinfo(
             "RecR",
             "RecRは既に起動しています。\n"
@@ -405,6 +414,7 @@ def main():
         f"（{'exe' if getattr(sys, 'frozen', False) else 'Python ' + sys.version.split()[0]}）"
     )
     root = tk.Tk()
+    _set_window_icon(root)
     # ログイン時の自動起動（utils/autostart.py）では、ウィンドウを一瞬も出さずにトレイへ入れる
     in_tray = autostart.TRAY_ARG in sys.argv[1:]
     if in_tray:

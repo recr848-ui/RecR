@@ -2520,6 +2520,24 @@ def test_quit_does_not_ask_when_next_reservation_is_far(app, monkeypatch):
     assert app._program_guide_refresh_job is None
 
 
+def test_tray_icon_uses_app_icon_and_marks_recording(app, monkeypatch):
+    """トレイにはアプリのアイコンを出し、録音中は右下に赤い丸を重ねる"""
+    from gui.theme import TRAY
+    from utils.paths import get_icon_path
+
+    assert get_icon_path().is_file()
+    red = tuple(int(TRAY["recording"][i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+    monkeypatch.setattr(app, "_active_recordings", {})
+    idle = app._create_tray_image()
+    monkeypatch.setattr(app, "_active_recordings", {"NHK-FM": {'title': '番組'}})
+    recording = app._create_tray_image()
+    assert idle.size == recording.size == (64, 64)
+    assert idle.getpixel((44, 44)) != red
+    assert recording.getpixel((44, 44)) == red
+    # 左上はどちらもアプリのアイコンのまま
+    assert idle.crop((0, 0, 24, 24)).tobytes() == recording.crop((0, 0, 24, 24)).tobytes()
+
+
 def test_tray_shows_next_reservation_and_recording_stop_items(app, monkeypatch):
     """トレイのツールチップとメニューに次の予約を出し、録音中ならその停止を出す"""
     assert app._next_reservation_text() == "次の予約はありません"

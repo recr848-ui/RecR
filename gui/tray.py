@@ -12,6 +12,7 @@ import pystray
 
 from gui.theme import TRAY
 from utils import autostart, reservation_logic
+from utils.paths import get_icon_path
 
 logger = logging.getLogger(__name__)
 
@@ -59,16 +60,27 @@ class TrayMixin:
             ))
 
     def _create_tray_image(self):
-        """タスクトレイアイコン用の画像を生成する（専用のアイコンファイルは無いため簡易生成）
+        """タスクトレイアイコン用の画像を生成する
 
-        録音中かどうかで色を変え、ウィンドウを開かなくても状態が一目で分かるようにする
+        アプリのアイコンを使い、録音中は右下に赤い丸を重ねて、ウィンドウを開かなくても
+        状態が一目で分かるようにする。アイコンを読めないときは丸だけの簡単な絵にする
         """
         size = 64
-        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(image)
-        color = TRAY["recording"] if self._active_recordings else TRAY["idle"]
-        draw.ellipse((2, 2, size - 2, size - 2), fill=color)
-        draw.ellipse((size * 0.32, size * 0.32, size * 0.68, size * 0.68), fill=TRAY["hole"])
+        recording = bool(self._active_recordings)
+        try:
+            with Image.open(get_icon_path()) as icon:
+                image = icon.ico.getimage((size, size)).convert("RGBA")
+        except Exception:
+            logger.exception("アイコンを読み込めませんでした")
+            image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(image)
+            draw.ellipse((2, 2, size - 2, size - 2), fill=TRAY["recording"] if recording else TRAY["idle"])
+            draw.ellipse((size * 0.32, size * 0.32, size * 0.68, size * 0.68), fill=TRAY["hole"])
+            return image
+        if recording:
+            draw = ImageDraw.Draw(image)
+            draw.ellipse((24, 24, size - 1, size - 1), fill=TRAY["hole"])
+            draw.ellipse((29, 29, size - 6, size - 6), fill=TRAY["recording"])
         return image
 
     def _reservation_line(self, start_dt, end_dt, reservation, now):
