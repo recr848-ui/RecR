@@ -134,6 +134,10 @@ class ScheduleCacheMixin:
             ext = ".jpg"
         return self.image_cache_dir / f"{digest}{ext}"
 
+    def has_cached_image(self, url):
+        """番組画像がディスクキャッシュにあるか（あれば get_image は通信せずに返る）"""
+        return bool(url) and self._image_cache_path(url).exists()
+
     def get_image(self, url):
         """番組画像を取得する（ディスクキャッシュ優先、なければダウンロードして保存）
 

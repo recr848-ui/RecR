@@ -125,6 +125,13 @@ class ScheduleTabMixin:
         )
 
         self._tooltip = None
+        # 出しているツールチップの (x_root, y_root, 番組)。画像が後から届いたときの出し直し用
+        self._tooltip_shown = None
+        # 裏で取得中の番組画像のURL（同じ画像を何度も取りに行かないため）
+        self._image_loading = set()
+        # 番組表が見えない間に飛ばした毎分の描き直しを、見えたときに1回だけ行うための印
+        self._schedule_redraw_pending = False
+        self.root.bind("<Map>", self._on_root_mapped_redraw_schedule, add="+")
         self.schedule_title_font = tkfont.Font(family=self.colors["font"], size=self.SCHEDULE_BASE_TITLE_SIZE)
         self.schedule_title_link_font = tkfont.Font(
             family=self.colors["font"], size=self.SCHEDULE_BASE_TITLE_SIZE, underline=1
@@ -427,6 +434,29 @@ class ScheduleTabMixin:
         if self.schedule_canvas.winfo_width() != self._schedule_drawn_width:
             self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
 
+    def _schedule_is_visible(self):
+        """番組表が画面に出ているか（番組表タブを選んでいて、ウィンドウが隠れていない）"""
+        if getattr(self, '_current_tab', 'schedule') != 'schedule':
+            return False
+        try:
+            return self.root.state() not in ('withdrawn', 'iconic')
+        except tk.TclError:
+            return False
+
+    def _redraw_schedule_if_pending(self):
+        """見えない間に飛ばした毎分の描き直しがあれば、いま1回だけ行う"""
+        if not self._schedule_redraw_pending or not self._schedule_is_visible():
+            return
+        try:
+            self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
+        except Exception:
+            logger.exception("番組表の再描画でエラーが発生しました")
+
+    def _on_root_mapped_redraw_schedule(self, event):
+        # ルートへのバインドは中の部品の<Map>でも呼ばれるので、ウィンドウ自体のときだけ扱う
+        if event.widget is self.root:
+            self._redraw_schedule_if_pending()
+
     def _round_rect(self, x1, y1, x2, y2, **kwargs):
         """角の丸い四角（番組の枠）。outline や width は普通の四角と同じように変えられる"""
         r = min(self.SCHEDULE_CORNER_RADIUS, (x2 - x1) / 2, (y2 - y1) / 2)
@@ -444,6 +474,7 @@ class ScheduleTabMixin:
                 'timefree'（今日を含む過去7日。ダブルクリックでタイムフリー取得）
         """
         self._current_programs = programs
+        self._schedule_redraw_pending = False
         colors = self._get_schedule_colors()
         canvas = self.schedule_canvas
         canvas.delete("all")
@@ -893,8 +924,11 @@ class ScheduleTabMixin:
         if url in self._image_cache:
             return self._image_cache[url]
 
+        return self._store_program_image(url, self.manager.get_image(url))
+
+    def _store_program_image(self, url, data):
+        """取得した画像データをPhotoImageにして、メモリ内キャッシュに入れて返す"""
         photo = None
-        data = self.manager.get_image(url)
         if data:
             try:
                 image = Image.open(io.BytesIO(data))
@@ -911,6 +945,42 @@ class ScheduleTabMixin:
         self._image_cache[url] = photo
         return photo
 
+    def _tooltip_image(self, url):
+        """ツールチップに出す画像を、画面を止めずに用意できる範囲で返す
+
+        メモリかディスクにあればすぐ返す。無ければNoneを返し、裏で取得を始める。
+        取得できたら、まだ同じ番組のツールチップを出していれば画像付きで出し直す
+        （通信を画面の処理の中で待つと、回線が遅いとき画面全体が数秒止まるため）
+        """
+        if not url:
+            return None
+        if url in self._image_cache or self.manager.has_cached_image(url):
+            return self._get_program_image(url)
+        if url not in self._image_loading:
+            self._image_loading.add(url)
+            threading.Thread(target=self._fetch_tooltip_image_worker, args=(url,), daemon=True).start()
+        return None
+
+    def _fetch_tooltip_image_worker(self, url):
+        data = self.manager.get_image(url)
+        try:
+            self.root.after(0, self._on_tooltip_image_fetched, url, data)
+        except (RuntimeError, tk.TclError):
+            pass  # 取得中にアプリが終了した
+
+    def _on_tooltip_image_fetched(self, url, data):
+        self._image_loading.discard(url)
+        photo = self._store_program_image(url, data)
+        shown = self._tooltip_shown
+        if photo and self._tooltip is not None and shown and shown[2].get('img') == url:
+            x_root, y_root, program = shown
+
+            class _Pointer:
+                pass
+            pointer = _Pointer()
+            pointer.x_root, pointer.y_root = x_root, y_root
+            self._show_tooltip(pointer, program)
+
     TOOLTIP_WIDTH = 320
 
     def _show_tooltip(self, event, program):
@@ -920,6 +990,7 @@ class ScheduleTabMixin:
         tooltip.withdraw()
         tooltip.wm_overrideredirect(True)
         self._tooltip = tooltip
+        self._tooltip_shown = (event.x_root, event.y_root, program)
 
         colors = self._get_schedule_colors()
         font = self.colors["font"]
@@ -931,7 +1002,7 @@ class ScheduleTabMixin:
         frame.pack()
         wrap = self.TOOLTIP_WIDTH - 24
 
-        photo = self._get_program_image(program.get('img'))
+        photo = self._tooltip_image(program.get('img'))
         if photo:
             image_label = tk.Label(frame, image=photo, background=colors['tooltip_bg'])
             image_label.image = photo  # ガベージコレクション防止のため参照を保持
@@ -966,3 +1037,4 @@ class ScheduleTabMixin:
         if self._tooltip is not None:
             self._tooltip.destroy()
             self._tooltip = None
+        self._tooltip_shown = None

@@ -171,6 +171,7 @@ def test_program_guide_refresh_reschedules_even_if_display_schedule_raises(app, 
     """display_scheduleが例外を投げても、次回分は必ず再予約される"""
     app.root.after_cancel(app._program_guide_refresh_job)
     app._program_guide_refresh_job = None
+    monkeypatch.setattr(app, "_schedule_is_visible", lambda: True)
     monkeypatch.setattr(
         app, "display_schedule", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
     )
@@ -178,6 +179,40 @@ def test_program_guide_refresh_reschedules_even_if_display_schedule_raises(app, 
     app._schedule_program_guide_minute_refresh()
 
     assert app._program_guide_refresh_job is not None
+
+
+def test_program_guide_minute_refresh_waits_until_guide_is_visible(app, monkeypatch):
+    """番組表が見えない間は毎分の描き直しを飛ばし、見えたときに1回だけ描き直す"""
+    app.root.after_cancel(app._program_guide_refresh_job)
+    calls = []
+    monkeypatch.setattr(app, "display_schedule", lambda *a, **k: calls.append(1))
+    visible = {"value": False}
+    monkeypatch.setattr(app, "_schedule_is_visible", lambda: visible["value"])
+
+    app._schedule_program_guide_minute_refresh()
+    app._schedule_program_guide_minute_refresh()
+    assert calls == []
+
+    visible["value"] = True
+    app.select_tab("schedule")
+    assert calls == [1]
+    # 描き直しが済んだら、もう一度タブを選んでも描き直さない
+    app._schedule_redraw_pending = False
+    app.select_tab("schedule")
+    assert calls == [1]
+
+
+def test_schedule_is_visible_only_on_guide_tab_with_window_shown(app, monkeypatch):
+    monkeypatch.setattr(app.root, "state", lambda: "normal")
+    app.select_tab("schedule")
+    assert app._schedule_is_visible()
+    app.select_tab("reservation")
+    assert not app._schedule_is_visible()
+    app.select_tab("schedule")
+    monkeypatch.setattr(app.root, "state", lambda: "withdrawn")
+    assert not app._schedule_is_visible()
+    monkeypatch.setattr(app.root, "state", lambda: "iconic")
+    assert not app._schedule_is_visible()
 
 
 def test_quit_app_cancels_program_guide_job(app):
@@ -1924,6 +1959,63 @@ def test_tooltip_stays_on_screen(app):
     tip = app._tooltip
     assert tip.winfo_rootx() + tip.winfo_width() <= app.root.winfo_screenwidth()
     assert tip.winfo_rooty() + tip.winfo_height() <= app.root.winfo_screenheight()
+    app._hide_tooltip()
+
+
+def test_tooltip_does_not_wait_for_image_download(app, monkeypatch):
+    """画像がまだ無い番組でも、通信を待たずにすぐツールチップを出し、届いたら画像付きで出し直す"""
+    import io
+    import threading
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), "red").save(buf, format="PNG")
+    released = threading.Event()
+    fetched = []
+
+    def slow_get_image(url):
+        released.wait(5)
+        fetched.append(url)
+        return buf.getvalue()
+
+    monkeypatch.setattr(app.manager, "get_image", slow_get_image)
+    monkeypatch.setattr(app.manager, "has_cached_image", lambda url: False)
+    app._image_cache.clear()
+    program = _guide_program(datetime.now().date(), '05:00', '06:00', '番組')
+    program['img'] = "https://example.invalid/slow.png"
+
+    class Pointer:
+        x_root = 100
+        y_root = 100
+
+    app._show_tooltip(Pointer, program)  # 通信の完了を待たずに戻る
+    assert fetched == []
+    first = app._tooltip
+    assert first is not None
+    # 同じ画像を取得中に出し直しても、取りに行くのは1回だけ
+    app._show_tooltip(Pointer, program)
+    assert len(app._image_loading) == 1
+
+    # テストではmainloopが回っていないので、裏のスレッドからのafterは受け取って、ここで実行する
+    queued = []
+    real_after = app.root.after
+    monkeypatch.setattr(
+        app.root, "after",
+        lambda ms, func=None, *args: queued.append((func, args)) if threading.current_thread()
+        is not threading.main_thread() else real_after(ms, func, *args)
+    )
+    released.set()
+    for _ in range(250):
+        if queued:
+            break
+        time.sleep(0.02)
+    for func, args in queued:
+        func(*args)
+    app.root.update()
+    assert fetched == [program['img']]
+    assert app._image_cache[program['img']] is not None
+    labels = [w for w in app._tooltip.winfo_children()[0].winfo_children() if w.cget('image')]
+    assert labels, "画像が届いたらツールチップに画像が入る"
     app._hide_tooltip()
 
 

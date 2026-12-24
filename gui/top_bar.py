@@ -307,6 +307,8 @@ class TopBarMixin:
             on = name == key
             text.configure(style="TabOn.TLabel" if on else "Tab.TLabel")
             line.configure(style="TabLineOn.TFrame" if on else "TabLine.TFrame")
+        if key == "schedule" and hasattr(self, '_schedule_redraw_pending'):
+            self._redraw_schedule_if_pending()
         if key == "notice" and hasattr(self, '_notice_hash'):
             self._mark_notice_seen()
         if hasattr(self, '_schedule_display_mode'):

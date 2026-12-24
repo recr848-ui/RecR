@@ -114,13 +114,13 @@ class ReservationRunnerMixin:
     def _schedule_program_guide_minute_refresh(self):
         """番組表の「終了済み番組のグレーアウト」は時間経過で変わるため、毎分0秒に再描画する
 
+        番組表が見えていない間（別のタブ・トレイ・最小化）は描き直さず印だけ付け、
+        見えたときに1回だけ描き直す（_redraw_schedule_if_pending）。
         再描画中に例外が起きても再スケジュールだけは必ず行い、長時間起動時に
         このループ自体が止まってしまわないようにする
         """
-        try:
-            self.display_schedule(self._current_programs, mode=self.schedule_mode_var.get())
-        except Exception:
-            logger.exception("番組表の再描画でエラーが発生しました")
+        self._schedule_redraw_pending = True
+        self._redraw_schedule_if_pending()
         now = datetime.now()
         seconds_until_next_minute = 60 - now.second - now.microsecond / 1_000_000
         self._program_guide_refresh_job = self.root.after(
