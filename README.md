@@ -160,4 +160,4 @@ RecR のソースコードは MIT License です。詳細は [LICENSE](LICENSE) 
 
 ## 注記
 
-現在の版は Ver1.31 です。変更点は [お知らせ（NOTICE.md）](NOTICE.md) を参照してください。
+現在の版は Ver1.32 です。変更点は [お知らせ（NOTICE.md）](NOTICE.md) を参照してください。
