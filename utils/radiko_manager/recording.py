@@ -33,15 +33,25 @@ class RecordingMixin:
 
     def _sanitize_filename(self, name):
         """ファイル名に使えない文字を置換する"""
-        return re.sub(r'[\\/:*?"<>|]', "_", name)
+        return re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", name)
+
+    # ファイル名に入れる番組名・局名の長さの上限（UTF-16での文字数）。Windowsでは
+    # ファイル名が255文字を超えると作れず、録音そのものが失敗する。日時や連番の分を残しておく
+    FILENAME_PART_MAX_LENGTH = 100
+
+    def _filename_part(self, name):
+        """番組名・局名を、ファイル名の一部に使える文字と長さにする"""
+        # 奇数バイトで切れた絵文字などの半端は errors="ignore" で捨てる
+        encoded = self._sanitize_filename(name).encode("utf-16-le", errors="ignore")
+        return encoded[:self.FILENAME_PART_MAX_LENGTH * 2].decode("utf-16-le", errors="ignore")
 
     def _build_recording_filename(self, filename_pattern, station, title, dt, ext):
         """設定された形式に従って録音ファイル名を組み立てる"""
         template = self.RECORDING_FILENAME_PATTERNS.get(
             filename_pattern, self.RECORDING_FILENAME_PATTERNS[self.DEFAULT_FILENAME_PATTERN]
         )
-        safe_station = self._sanitize_filename(station)
-        safe_title = self._sanitize_filename(title) if title else safe_station
+        safe_station = self._filename_part(station)
+        safe_title = self._filename_part(title) if title else safe_station
         values = {
             'station': safe_station,
             'title': safe_title,

@@ -9,6 +9,7 @@ import os
 import webbrowser
 
 from gui import theme
+from utils.settings_import import clean_import, is_network_path
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,7 @@ class SettingsMenuMixin:
 
         エクスポート機能で書き出した新形式（settings/reservations/freeword_keywords
         をまとめたdict）と、設定のみのフラットな旧形式の両方を受け付ける。
+        中身は検査し、使えない項目は除いて取り込む（utils/settings_import.py）。
         録音保存先など一部の設定は起動時にのみ反映されるため、インポート後は
         アプリの再起動を促す。
 
@@ -212,27 +214,44 @@ class SettingsMenuMixin:
         try:
             with open(src, "r", encoding="utf-8") as f:
                 imported = json.load(f)
-        except (json.JSONDecodeError, OSError) as e:
+        except (ValueError, RecursionError, OSError) as e:
             messagebox.showerror("設定のインポート", f"読み込みに失敗しました:\n{e}", parent=parent)
             return False
-        if not isinstance(imported, dict):
-            messagebox.showerror("設定のインポート", "設定ファイルの形式が不正です。", parent=parent)
+        try:
+            cleaned = clean_import(imported)
+        except ValueError as e:
+            messagebox.showerror("設定のインポート", str(e), parent=parent)
             return False
-
-        is_bundled = any(
-            key in imported for key in ("settings", "reservations", "freeword_keywords")
-        )
-        settings = imported.get("settings", {}) if is_bundled else imported
-        reservations = imported.get("reservations") if is_bundled else None
-        freewords = imported.get("freeword_keywords") if is_bundled else None
+        settings = cleaned['settings']
+        reservations = cleaned['reservations']
+        freewords = cleaned['freewords']
+        skipped_note = ""
+        if cleaned['skipped']:
+            logger.warning(f"設定のインポート: 使えない項目を除きました: {'、'.join(cleaned['skipped'])}")
+            skipped_note = (
+                "\n\n次の項目は内容が正しくないため取り込みません:\n" + "\n".join(cleaned['skipped'])
+            )
 
         if not messagebox.askyesno(
             "設定のインポート",
             "現在の設定・予約一覧・フリーワード一覧を選択したファイルの内容で上書きします。\n"
-            "変更を完全に反映するにはアプリの再起動が必要です。続行しますか？",
+            f"変更を完全に反映するにはアプリの再起動が必要です。続行しますか？{skipped_note}",
             parent=parent
         ):
             return False
+        # 保存先は次の起動時に自動で開く。知らないサーバーにWindowsの認証情報を送らないよう確かめる
+        output_dir = settings.get('output_dir')
+        if (
+            output_dir and is_network_path(output_dir)
+            and output_dir != str(self.manager.output_dir)
+            and not messagebox.askyesno(
+                "設定のインポート",
+                f"録音保存先がネットワーク上の場所になっています:\n{output_dir}\n\n"
+                "知っている場所ですか？「いいえ」を選ぶと、録音保存先だけは今のままにします。",
+                icon=messagebox.WARNING, default=messagebox.NO, parent=parent
+            )
+        ):
+            del settings['output_dir']
         self.manager.save_settings(settings)
         if reservations is not None:
             self.manager.replace_reservations(reservations)

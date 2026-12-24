@@ -16,6 +16,17 @@ def test_sanitize_filename_leaves_normal_text_untouched(manager):
     assert manager._sanitize_filename("ミュージックライン") == "ミュージックライン"
 
 
+@pytest.mark.parametrize("title", ["前\n後", "前\t後\x00", "あ" * 300, "😀" * 200, "a" + "😀" * 200])
+def test_recording_file_can_be_created_for_any_title(manager, title):
+    """制御文字や長すぎる番組名でも、ファイルを作れる名前になる（作れないと録音が失敗する）"""
+    name = manager._build_recording_filename(
+        "title_date", "TBS", title, datetime(2026, 9, 10, 9, 0, 0), "aac"
+    )
+    path = manager.output_dir / name
+    path.write_bytes(b"x")
+    assert path.exists() and name.endswith("_20260910.aac")
+
+
 # --- _build_recording_filename ---------------------------------------------
 
 def test_build_recording_filename_default_pattern(manager):
@@ -1272,3 +1283,56 @@ def test_scan_freewords_respects_weekdays_and_time_range(manager):
     manager.update_freeword(freeword["id"], {"weekdays": [(weekday + 1) % 7]})
     manager.scan_freewords_for_station(_FW_STATION, programs)
     assert _fw_reservations(manager) == []
+
+
+# --- get_image ---------------------------------------------------------------
+
+class _ImageResponse:
+    def __init__(self, chunks, status_code=200):
+        self.chunks, self.status_code = chunks, status_code
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def iter_content(self, size):
+        yield from self.chunks
+
+
+def test_get_image_downloads_and_caches(manager, monkeypatch):
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: _ImageResponse([b"ab", b"c"]))
+    url = "https://example.invalid/a.png"
+    assert manager.get_image(url) == b"abc"
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("キャッシュを使うはず"))
+    assert manager.get_image(url) == b"abc"
+
+
+@pytest.mark.parametrize("url", ["http://example.invalid/a.png", "file:///C:/a.png", "C:/a.png", "https:///a.png"])
+def test_get_image_refuses_other_than_https(manager, monkeypatch, url):
+    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("取得しないはず"))
+    assert manager.get_image(url) is None
+
+
+def test_get_image_stops_when_too_large(manager, monkeypatch):
+    def endless():
+        while True:
+            yield b"x" * 1024
+    monkeypatch.setattr(manager, "IMAGE_MAX_BYTES", 10 * 1024)
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: _ImageResponse(endless()))
+    assert manager.get_image("https://example.invalid/big.png") is None
+    assert not manager.image_cache_dir.exists()
+
+
+def test_image_cache_extension_is_limited_to_images(manager):
+    assert manager._image_cache_path("https://x/a.PNG?v=1").suffix == ".PNG"
+    assert manager._image_cache_path("https://x/a.exe").suffix == ".jpg"
+
+
+def test_broken_saved_reservation_does_not_stop_the_others(manager):
+    now = datetime.now()
+    good = {'id': 'ok', 'station': 'TBS', 'repeat': 'once', 'date_iso': now.strftime("%Y-%m-%d"),
+            'start': now.strftime("%H:%M"), 'end': (now + timedelta(hours=1)).strftime("%H:%M")}
+    manager.replace_reservations([{**good, 'id': 'a', 'start': 5}, {**good, 'id': 'b', 'date_iso': 5}, good])
+    assert [r[0]['id'] for r in manager.get_due_reservations()] == ['ok']

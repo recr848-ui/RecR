@@ -177,7 +177,7 @@ class StorageMixin:
             return None
         try:
             target = datetime.strptime(date_iso, "%Y-%m-%d").date()
-        except ValueError:
+        except (TypeError, ValueError):
             return None
         return target if target == now.date() else None
 
@@ -216,7 +216,7 @@ class StorageMixin:
                     occurrence_date,
                     datetime.strptime(res['end'], "%H:%M").time()
                 )
-            except (KeyError, ValueError):
+            except (KeyError, TypeError, ValueError):
                 continue
             if end_dt <= start_dt:
                 end_dt += timedelta(days=1)

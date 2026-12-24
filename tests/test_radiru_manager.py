@@ -63,7 +63,7 @@ def _download(monkeypatch, tmp_path, total_seconds, packets):
 
     monkeypatch.setattr(radiru_manager.av, "open", fake_open)
     manager = object.__new__(RadiruManager)
-    manager.download_episode("http://x/index.m3u8", tmp_path / "out.m4a")
+    manager.download_episode("https://x/index.m3u8", tmp_path / "out.m4a")
 
 
 def test_download_episode_succeeds_when_full_length_is_saved(monkeypatch, tmp_path):
@@ -124,3 +124,10 @@ def test_find_series_weekday_corner_uses_broadcast_day_for_late_night():
         air_date=datetime(2026, 12, 1, 1, 5),  # 火曜1時台 → 月曜の放送日
     )
     assert entry["corner_site_id"] == "02"
+
+
+@pytest.mark.parametrize("url", ["http://x/a.m3u8", "file:///C:/a.m4a", "C:/a.m4a", None])
+def test_download_episode_refuses_other_than_https(monkeypatch, tmp_path, url):
+    monkeypatch.setattr(radiru_manager.av, "open", lambda *a, **k: pytest.fail("開かないはず"))
+    with pytest.raises(ValueError):
+        object.__new__(RadiruManager).download_episode(url, tmp_path / "out.m4a")

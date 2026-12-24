@@ -2449,3 +2449,43 @@ def test_off_screen_window_position_is_not_restored(app, monkeypatch):
     monkeypatch.setattr(app.root, "geometry", lambda value=None: applied.append(value), raising=False)
     app._restore_window_state({'window_geometry': "1000x650+5000+5000"})
     assert applied == ["1000x650"]
+
+
+def _import_file(app, monkeypatch, tmp_path, data, answers):
+    """data を設定ファイルとして取り込む。確認画面には answers の順に答え、出た文を返す"""
+    import json
+    from tkinter import filedialog
+
+    src = tmp_path / "import.json"
+    src.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **k: str(src))
+    asked = []
+
+    def askyesno(title, message, **kwargs):
+        asked.append(message)
+        return answers[len(asked) - 1]
+    monkeypatch.setattr(messagebox, "askyesno", askyesno)
+    return app._import_settings(), asked
+
+
+def test_import_skips_broken_items_and_says_so(app, monkeypatch, tmp_path):
+    ok, asked = _import_file(app, monkeypatch, tmp_path, {
+        'settings': {'schedule_fetch_days': 'x', 'prevent_sleep': False}, 'reservations': ["x"],
+    }, [True])
+    assert ok and len(asked) == 1
+    assert "schedule_fetch_days" in asked[0] and "予約 1件" in asked[0]
+    assert app.manager.load_settings()['prevent_sleep'] is False
+    assert 'schedule_fetch_days' not in app.manager.load_settings()
+    assert app.manager.load_reservations() == []
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_import_asks_before_using_a_network_output_dir(app, monkeypatch, tmp_path, accept):
+    folder = r"\\server.invalid\share"
+    ok, asked = _import_file(app, monkeypatch, tmp_path, {
+        'settings': {'output_dir': folder, 'prevent_sleep': False},
+    }, [True, accept])
+    assert ok and len(asked) == 2 and folder in asked[1]
+    settings = app.manager.load_settings()
+    assert settings['prevent_sleep'] is False
+    assert settings.get('output_dir') == (folder if accept else None)

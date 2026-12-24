@@ -22,6 +22,7 @@ import requests
 
 from utils.json_store import write_json_atomic
 from utils.paths import get_base_dir
+from utils.safe_url import is_https_url
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +363,9 @@ class RadiruManager:
         しない場合に無限に繰り返さないよう、1パケットも読めないまま連続で
         失敗した回数に上限を設ける。
         """
+        # FFmpegはローカルのファイルなども開けるため、配信のURLであることを確かめてから渡す
+        if not is_https_url(stream_url):
+            raise ValueError("聴き逃しの配信URLが正しくありません")
         logger.info(f"聴き逃しダウンロード開始: {stream_url} -> {output_path}")
         container = av.open(
             stream_url,

@@ -9,6 +9,7 @@ from datetime import datetime
 import requests
 
 from utils.json_store import write_json_atomic
+from utils.safe_url import is_https_url
 
 logger = logging.getLogger(__name__)
 
@@ -126,11 +127,15 @@ class ScheduleCacheMixin:
 
         return removed
 
+    IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".gif", ".webp")
+    # 番組画像1枚の大きさの上限（実際の画像は大きくても数百KB）
+    IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
     def _image_cache_path(self, url):
         """画像URLに対応するキャッシュファイルパスを求める"""
         digest = hashlib.md5(url.encode("utf-8")).hexdigest()
         ext = os.path.splitext(url.split("?")[0])[1]
-        if not ext or len(ext) > 5:
+        if ext.lower() not in self.IMAGE_EXTENSIONS:
             ext = ".jpg"
         return self.image_cache_dir / f"{digest}{ext}"
 
@@ -157,13 +162,16 @@ class ScheduleCacheMixin:
             except OSError:
                 pass
 
+        if not is_https_url(url):
+            logger.warning(f"番組画像のURLが https ではないため取得しません: {url}")
+            return None
+
         try:
-            response = requests.get(url, timeout=5)
-            if response.status_code != 200:
-                return None
-            data = response.content
+            data = self._download_image(url)
         except Exception:
             logger.exception(f"Error fetching image {url}")
+            return None
+        if data is None:
             return None
 
         try:
@@ -173,6 +181,19 @@ class ScheduleCacheMixin:
             logger.exception(f"Error caching image {url}")
 
         return data
+
+    def _download_image(self, url):
+        """番組画像をダウンロードする（取得できない・大きすぎる場合は None）"""
+        with requests.get(url, timeout=5, stream=True) as response:
+            if response.status_code != 200:
+                return None
+            data = bytearray()
+            for chunk in response.iter_content(64 * 1024):
+                data += chunk
+                if len(data) > self.IMAGE_MAX_BYTES:
+                    logger.warning(f"番組画像が大きすぎるため取得を中止しました: {url}")
+                    return None
+            return bytes(data)
 
     # 番組画像のディスクキャッシュ（config/images）の上限。番組が入れ替わるたびに
     # 新しい画像が増えていくため、上限なしだと使い続ける限り際限なく膨らむ
