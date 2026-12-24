@@ -697,6 +697,50 @@ def test_timefree_columns_ordered_oldest_to_newest_left_to_right(app):
     assert labels[-4:] == expected
 
 
+@pytest.mark.parametrize("clock, expected_past", [
+    ((0, 30), []),
+    ((4, 59), []),
+    ((14, 0), ["朝"]),
+    ((23, 45), ["朝", "昼"]),
+])
+def test_guide_grays_out_only_programs_that_have_ended(app, monkeypatch, clock, expected_past):
+    """グレーになるのは放送が終わった番組だけで、ダブルクリック時の動作とも一致すること
+    （0〜4時台に、これから放送する「今日」の番組がグレーになり、押すと予約が開いていた）
+    """
+    from gui import reservation_tab, schedule_tab
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 24, *clock)
+
+    monkeypatch.setattr(schedule_tab, "datetime", FixedDatetime)
+    monkeypatch.setattr(reservation_tab, "datetime", FixedDatetime)
+    programs = [
+        {'date': '12/24(木)', 'date_iso': '2026-12-24', 'start': start, 'end': end, 'title': title}
+        for start, end, title in (
+            ("05:00", "06:00", "朝"), ("13:30", "14:30", "昼"),
+            ("23:30", "00:30", "深夜"), ("03:00", "05:00", "早朝"),
+        )
+    ]
+    app.display_schedule(programs)
+
+    past_fill = app._get_schedule_colors()['past_fill']
+    grayed = [
+        title for (_, _, title), rect in app._program_canvas_items.items()
+        if app.schedule_canvas.itemcget(rect, "fill") == past_fill
+    ]
+    assert grayed == expected_past
+
+    downloaded = []
+    monkeypatch.setattr(app, "_open_timefree_download_dialog", lambda p: downloaded.append(p['title']))
+    monkeypatch.setattr(app, "_open_reservation_dialog", lambda **kwargs: None)
+    monkeypatch.setattr(app, "_confirm_immediate_recording", lambda *args: None)
+    for program in programs:
+        app._open_reservation_dialog_from_program(program)
+    assert downloaded == expected_past
+
+
 def test_nhk_timefree_grays_out_slots_without_radiru_episode(app, monkeypatch):
     """NHKのタイムフリー表示で、番組名が聴き逃しインデックスに載っていても、
     その回のエピソードが配信されていない枠（再放送の枠など）は、回ごとの

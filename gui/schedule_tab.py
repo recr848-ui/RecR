@@ -618,7 +618,13 @@ class ScheduleTabMixin:
                     start_dt, _ = self._program_air_window(program)
                     not_yet_aired = start_dt is not None and now < start_dt
 
-                is_past = mode == 'timefree' or (is_today_col and end_minutes <= now_minutes)
+                # 放送が終わったかは、ダブルクリック時の判定（_open_reservation_dialog_from_program）と
+                # 同じく実際の放送日時で比べる。放送日は5時始まりなので、時刻だけで比べると
+                # 0〜4時台に「今日」の列のこれから放送する番組まで終了扱いになってしまう
+                is_past = mode == 'timefree'
+                if not is_past and is_today_col:
+                    _, end_dt = self._program_air_window(program)
+                    is_past = end_dt is not None and end_dt <= now
                 if not_yet_aired:
                     fill_color = colors['unavailable_fill']
                     outline_color = colors['unavailable_outline']
