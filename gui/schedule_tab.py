@@ -12,6 +12,7 @@ import time
 import webbrowser
 
 from gui import guide_text
+from utils import reservation_logic
 
 from PIL import Image, ImageTk
 
@@ -155,7 +156,8 @@ class ScheduleTabMixin:
         week = 0
         date_iso = program.get('date_iso')
         if date_iso:
-            days_ahead = (datetime.strptime(date_iso, "%Y-%m-%d").date() - datetime.now().date()).days
+            today = reservation_logic.broadcast_date(datetime.now())
+            days_ahead = (datetime.strptime(date_iso, "%Y-%m-%d").date() - today).days
             week = 1 if days_ahead >= self.SCHEDULE_DAYS_PER_VIEW else 0
         self.schedule_view_var.set(f'week{week}')
         self._schedule_week_offset = week
@@ -259,8 +261,9 @@ class ScheduleTabMixin:
         そのため「キャッシュがあるか」だけでなく「今の対象期間内のデータが
         残っているか」まで見て、再取得を促すかどうかを判断する
         """
-        today_iso = datetime.now().strftime("%Y-%m-%d")
-        cutoff_iso = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+        today = reservation_logic.broadcast_date(datetime.now())
+        today_iso = today.isoformat()
+        cutoff_iso = (today - timedelta(days=7)).isoformat()
         return any(
             p.get('date_iso') and cutoff_iso <= p['date_iso'] <= today_iso
             for p in programs
@@ -404,9 +407,8 @@ class ScheduleTabMixin:
     SCHEDULE_CORNER_RADIUS = 6
     WEEKDAY_LABELS = "月火水木金土日"
 
-    def _schedule_view_dates(self, mode):
-        """今の表示で並べる7日分の日付（左が古い日）"""
-        today = datetime.now().date()
+    def _schedule_view_dates(self, mode, today):
+        """今の表示で並べる7日分の日付（左が古い日）。today は今日の放送日"""
         if mode == 'timefree':
             first = today - timedelta(days=self.SCHEDULE_DAYS_PER_VIEW - 1)
         else:
@@ -489,10 +491,14 @@ class ScheduleTabMixin:
         self._radiru_check_generation += 1
         self._update_schedule_legend(mode)
 
-        today_iso = datetime.now().strftime("%Y-%m-%d")
+        # 番組表の「今日」は朝5時に切り替わる。0〜4時台は前の日の列を残し、放送中や
+        # これから始まる深夜番組をそのまま見られるようにする
+        now = datetime.now()
+        today = reservation_logic.broadcast_date(now)
+        today_iso = today.isoformat()
         if mode == 'timefree':
             # 過去7日間モード: 今日を含む過去分のみ
-            cutoff_iso = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+            cutoff_iso = (today - timedelta(days=7)).isoformat()
             programs = [
                 p for p in programs
                 if p.get('date_iso') and cutoff_iso <= p['date_iso'] <= today_iso
@@ -504,7 +510,7 @@ class ScheduleTabMixin:
                 if p.get('date_iso') is None or p['date_iso'] >= today_iso
             ]
 
-        view_dates = self._schedule_view_dates(mode)
+        view_dates = self._schedule_view_dates(mode, today)
         by_date = {day.isoformat(): [] for day in view_dates}
         for program in programs:
             if program.get('date_iso') in by_date:
@@ -554,10 +560,7 @@ class ScheduleTabMixin:
                 font=(self.colors["font"], 10), fill=colors['desc']
             )
 
-        now = datetime.now()
         now_minutes = self._minutes_from_day_start(now.strftime("%H:%M"))
-        # radikoの放送日は朝5時に切り替わるので、0〜4時台は前の日の列に現在時刻の線を引く
-        broadcast_today = (now - timedelta(hours=5)).date().isoformat()
 
         station = self.schedule_station_var.get()
         # NHK局のタイムフリー表示中のみ、番組ごとにNHK聴き逃しインデックスとの
@@ -619,8 +622,7 @@ class ScheduleTabMixin:
                     not_yet_aired = start_dt is not None and now < start_dt
 
                 # 放送が終わったかは、ダブルクリック時の判定（_open_reservation_dialog_from_program）と
-                # 同じく実際の放送日時で比べる。放送日は5時始まりなので、時刻だけで比べると
-                # 0〜4時台に「今日」の列のこれから放送する番組まで終了扱いになってしまう
+                # 同じく実際の放送日時で比べる
                 is_past = mode == 'timefree'
                 if not is_past and is_today_col:
                     _, end_dt = self._program_air_window(program)
@@ -743,8 +745,8 @@ class ScheduleTabMixin:
                     canvas.addtag_withtag(self.SCHEDULE_PROGRAM_TAG, item)
                     self._schedule_item_programs[item] = program
 
-            # 現在時刻の線（今週の、放送日が今日の列だけ）
-            if mode != 'timefree' and day_iso == broadcast_today:
+            # 現在時刻の線（今週の、今日の列だけ）
+            if mode != 'timefree' and is_today_col:
                 y_now = now_minutes * self.PIXELS_PER_MINUTE
                 canvas.create_line(
                     col_left + 1, y_now, col_left + col_width - 1, y_now,

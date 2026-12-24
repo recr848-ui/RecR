@@ -29,6 +29,28 @@ def test_recording_file_can_be_created_for_any_title(manager, title):
 
 # --- _build_recording_filename ---------------------------------------------
 
+@pytest.mark.parametrize("hour, upcoming, timefree", [
+    (4, ["2026-12-24", "2026-12-25", "2026-12-26"], ["2026-12-25", "2026-12-24", "2026-12-23"]),
+    (5, ["2026-12-25", "2026-12-26"], ["2026-12-25", "2026-12-24"]),
+])
+def test_schedule_fetch_keeps_the_current_broadcast_day_after_midnight(
+        manager, monkeypatch, hour, upcoming, timefree):
+    """0〜4時台に取得しても、放送中の前の放送日の分が抜けないこと"""
+    from utils.radiko_manager import schedule
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 25, hour, 30)
+
+    monkeypatch.setattr(schedule, "datetime", FixedDatetime)
+    monkeypatch.setitem(manager.station_mapping, "テスト局", "TEST")
+    monkeypatch.setattr(manager, "_fetch_days_parallel",
+                        lambda station_id, dates, cancel_event: [d.strftime("%Y-%m-%d") for d in dates])
+    assert manager.get_program_schedule("テスト局", days=2) == upcoming
+    assert manager.get_timefree_schedule("テスト局", days_back=2) == timefree
+
+
 def test_build_recording_filename_default_pattern(manager):
     dt = datetime(2026, 9, 10, 14, 30, 5)
     name = manager._build_recording_filename(

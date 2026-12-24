@@ -5,6 +5,7 @@ from tkinter import ttk
 from datetime import datetime
 
 from gui import guide_text
+from utils import reservation_logic
 from utils.radiko_manager import keyword_matches
 
 
@@ -134,7 +135,7 @@ class SearchPanelMixin:
         if not keyword:
             return
 
-        today_iso = datetime.now().strftime("%Y-%m-%d")
+        today_iso = reservation_logic.broadcast_date(datetime.now()).isoformat()
         selected_stations = [
             station for station, var in self.search_station_vars.items() if var.get()
         ]

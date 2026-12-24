@@ -7,6 +7,8 @@ from xml.etree import ElementTree as ET
 
 import requests
 
+from utils import reservation_logic
+
 logger = logging.getLogger(__name__)
 
 
@@ -116,7 +118,7 @@ class ScheduleFetchMixin:
 
         Args:
             station_name (str): ステーション名
-            days (int): 取得する日数（デフォルト: 10日分。radikoは実際には
+            days (int): 取得する日数（0〜4時台は、放送中の前の日の分を足す。デフォルト: 10日分。radikoは実際には
                 日によって最大13日程度先まで応答するが、直近以外は仮の定型
                 スケジュールの割合が増えるため10日を既定値にしている）
             cancel_event (threading.Event, optional): セットされている場合、
@@ -145,6 +147,10 @@ class ScheduleFetchMixin:
 
             now = datetime.now()
             target_dates = [now + timedelta(days=day_offset) for day_offset in range(days)]
+            # 放送日は朝5時に切り替わる。0〜4時台は、まだ放送中の前の日の分も取得する
+            # （取得しないと、今夜の深夜番組が番組表から消えてしまう）
+            if reservation_logic.broadcast_date(now) < now.date():
+                target_dates.insert(0, now - timedelta(days=1))
             programs = self._fetch_days_parallel(station_id, target_dates, cancel_event)
 
             logger.info(f"番組表取得完了: {station_name} ({len(programs)}件)")
@@ -176,6 +182,9 @@ class ScheduleFetchMixin:
 
             now = datetime.now()
             target_dates = [now - timedelta(days=day_offset) for day_offset in range(days_back)]
+            # 0〜4時台の放送日はまだ前の日なので、1日さらに遡って days_back 日分をそろえる
+            if reservation_logic.broadcast_date(now) < now.date():
+                target_dates.append(now - timedelta(days=days_back))
             programs = self._fetch_days_parallel(station_id, target_dates, cancel_event)
 
             logger.info(f"タイムフリー番組表取得完了: {station_name} ({len(programs)}件)")
@@ -199,7 +208,7 @@ class ScheduleFetchMixin:
         sample_programs = []
 
         for day_offset in range(days):
-            target_date = now + timedelta(days=day_offset)
+            target_date = reservation_logic.broadcast_date(now) + timedelta(days=day_offset)
             date_label = f"{target_date.month}/{target_date.day}({self.WEEKDAY_JA[target_date.weekday()]})"
             date_iso = target_date.strftime("%Y-%m-%d")
             hour = now.hour if day_offset == 0 else 6

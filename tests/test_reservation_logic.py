@@ -18,6 +18,15 @@ def test_program_actual_date_iso_invalid_input_returns_original():
     assert rl.program_actual_date_iso("not-a-date", "09:00") == "not-a-date"
 
 
+# --- broadcast_date ------------------------------------------------------------
+
+def test_broadcast_date_changes_at_five_in_the_morning():
+    assert rl.broadcast_date(datetime(2026, 12, 24, 23, 59)).isoformat() == "2026-12-24"
+    assert rl.broadcast_date(datetime(2026, 12, 25, 0, 0)).isoformat() == "2026-12-24"
+    assert rl.broadcast_date(datetime(2026, 12, 25, 4, 59)).isoformat() == "2026-12-24"
+    assert rl.broadcast_date(datetime(2026, 12, 25, 5, 0)).isoformat() == "2026-12-25"
+
+
 # --- program_air_window -------------------------------------------------------
 
 def test_program_air_window_normal_program():

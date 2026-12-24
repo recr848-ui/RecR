@@ -345,6 +345,11 @@ def test_editing_freeword_reservation_to_weekly_clears_freeword_source(app):
     assert updated.get('keyword_id') is None
 
 
+def _broadcast_now():
+    """番組表の「今日」になる日時（朝5時に切り替わる）"""
+    return datetime.now() - timedelta(hours=5)
+
+
 def _canvas_texts(canvas):
     return [
         canvas.itemcget(item, "text")
@@ -472,7 +477,7 @@ def test_timefree_schedule_uses_cache_when_still_within_window(app, monkeypatch)
     """
     station = "TBSラジオ"
     # 対象期間（今日を含む過去7日間）に必ず収まるよう、実行時の日付から相対的に決める
-    recent_date_iso = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+    recent_date_iso = (_broadcast_now() - timedelta(days=3)).strftime("%Y-%m-%d")
     fresh_cached = [{
         'date': recent_date_iso, 'date_iso': recent_date_iso, 'start': '05:00', 'end': '06:00',
         'title': '期間内のキャッシュ番組',
@@ -670,7 +675,7 @@ def test_timefree_columns_ordered_oldest_to_newest_left_to_right(app):
     よう並ぶこと（get_timefree_scheduleの取得順は「今日→過去」なので、
     表示側で並べ替えないと逆順になってしまっていた）
     """
-    now = datetime.now()
+    now = _broadcast_now()
     programs = []
     # 取得順をそのまま模した並び: 今日(offset0)→過去(offset1..3)
     for offset in range(4):
@@ -741,13 +746,96 @@ def test_guide_grays_out_only_programs_that_have_ended(app, monkeypatch, clock, 
     assert downloaded == expected_past
 
 
+def _set_guide_clock(monkeypatch, *args):
+    """番組表・検索・クリック時の処理から見た現在時刻を固定する"""
+    from gui import reservation_tab, schedule_tab, search_panel
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(*args)
+
+    for module in (reservation_tab, schedule_tab, search_panel):
+        monkeypatch.setattr(module, "datetime", FixedDatetime)
+
+
+def test_guide_keeps_the_broadcast_day_until_five(app, monkeypatch):
+    """0時を過ぎても朝5時までは前の日の列が左端に残り、放送中の番組は録音、
+    これからの番組は予約、終わった番組はタイムフリーになること。5時に次の日へ切り替わること
+    """
+    station = next(iter(app.search_station_vars))
+    app.schedule_station_var.set(station)
+    programs = [
+        {'date': date, 'date_iso': iso, 'start': start, 'end': end, 'title': title}
+        for date, iso, start, end, title in (
+            ('12/23', '2026-12-23', "23:00", "23:30", "前日"),
+            ('12/24', '2026-12-24', "23:00", "00:00", "終了"),
+            ('12/24', '2026-12-24', "01:00", "03:00", "放送中"),
+            ('12/24', '2026-12-24', "03:00", "05:00", "これから"),
+            ('12/25', '2026-12-25', "05:00", "06:00", "朝"),
+        )
+    ]
+    app.manager.save_schedule_cache(station, programs)
+    # 予約の日付は実際のカレンダーの日付（番組表の12/24の27時 = 12/25の3時）
+    app.manager.add_reservation({
+        'station': station, 'repeat': 'once', 'date_iso': '2026-12-25',
+        'start': '03:00', 'end': '05:00', 'title': 'これから',
+    })
+    colors = app._get_schedule_colors()
+
+    def fills():
+        return {title: app.schedule_canvas.itemcget(rect, "fill")
+                for (_, _, title), rect in app._program_canvas_items.items()}
+
+    _set_guide_clock(monkeypatch, 2026, 12, 25, 1, 30)
+    app.display_schedule(programs)
+    assert _header_labels(app)[:2] == ['12/24', '12/25']
+    assert fills() == {
+        "終了": colors['past_fill'], "放送中": colors['future_fill'],
+        "これから": colors['reserved_fill'], "朝": colors['future_fill'],
+    }
+    line_x = app.schedule_canvas.coords("now_line")[0]
+    assert line_x < app.TIME_LABEL_WIDTH + app._schedule_column_width()
+
+    actions = []
+    monkeypatch.setattr(app, "_open_timefree_download_dialog", lambda p: actions.append(("tf", p['title'])))
+    monkeypatch.setattr(app, "_confirm_immediate_recording", lambda p, end: actions.append(("rec", p['title'])))
+    monkeypatch.setattr(app, "_open_reservation_dialog",
+                        lambda prefill: actions.append((prefill['date_iso'], prefill['title'])))
+    for program in programs[1:]:
+        app._open_reservation_dialog_from_program(program)
+    assert actions == [("tf", "終了"), ("rec", "放送中"), ("2026-12-25", "これから"), ("2026-12-25", "朝")]
+
+    for name, var in app.search_station_vars.items():
+        var.set(name == station)
+    app.search_var.set("これから")
+    app.perform_search()
+    assert len(app._search_result_map) == 1
+
+    # 開いたままでも、5時を過ぎて描き直すと次の日の列に切り替わる
+    _set_guide_clock(monkeypatch, 2026, 12, 25, 5, 0)
+    app.display_schedule(app._current_programs)
+    assert _header_labels(app)[0] == '12/25'
+    assert fills() == {"朝": colors['future_fill']}
+
+
+def test_timefree_view_ends_with_the_broadcast_day_after_midnight(app, monkeypatch):
+    _set_guide_clock(monkeypatch, 2026, 12, 25, 1, 30)
+    app.display_schedule([
+        {'date': '12/24', 'date_iso': '2026-12-24', 'start': "23:00", 'end': "00:00", 'title': "今夜"},
+        {'date': '12/25', 'date_iso': '2026-12-25', 'start': "05:00", 'end': "06:00", 'title': "朝"},
+    ], mode='timefree')
+    assert _header_labels(app)[-1] == '12/24'
+    assert [title for _, _, title in app._program_canvas_items] == ["今夜"]
+
+
 def test_nhk_timefree_grays_out_slots_without_radiru_episode(app, monkeypatch):
     """NHKのタイムフリー表示で、番組名が聴き逃しインデックスに載っていても、
     その回のエピソードが配信されていない枠（再放送の枠など）は、回ごとの
     確認後に「取得不可」の枠線に戻ること。番組名だけの判定で緑枠のまま
     になり、ダブルクリックすると取得できない、ということがあったため
     """
-    d = datetime.now() - timedelta(days=1)
+    d = _broadcast_now() - timedelta(days=1)
     date_iso = d.strftime('%Y-%m-%d')
     programs = [
         {'date': f'{d.month}/{d.day}', 'date_iso': date_iso,
@@ -1883,7 +1971,7 @@ def _header_labels(app):
 
 
 def test_next_week_shows_seven_empty_columns_with_dates(app):
-    today = datetime.now().date()
+    today = _broadcast_now().date()
     programs = [_guide_program(today, '23:00', '23:30', '今日の番組')]
     app._schedule_week_offset = 1
     app.display_schedule(programs, mode='upcoming')
@@ -1905,7 +1993,7 @@ def test_columns_stretch_to_the_window_width(app):
 
 
 def test_guide_text_is_cleaned_for_display_only(app):
-    today = datetime.now().date()
+    today = _broadcast_now().date()
     program = _guide_program(today, '23:00', '23:50', 'Ｅｌｖ１ｓ', desc='特集<br>です')
     app.display_schedule([program], mode='upcoming')
     texts = _canvas_texts(app.schedule_canvas)
@@ -1915,7 +2003,7 @@ def test_guide_text_is_cleaned_for_display_only(app):
 
 
 def test_radiru_mark_is_removed_when_the_episode_is_not_available(app, monkeypatch):
-    day = datetime.now() - timedelta(days=1)
+    day = _broadcast_now() - timedelta(days=1)
     programs = [_guide_program(day, '18:00', '18:50', 'マイ・フェイバリット・アルバム')]
     entry = {'series_site_id': 'S', 'corner_site_id': '01', 'title': 'x'}
     monkeypatch.setattr(app.radiru_manager, "load_index", lambda: {})

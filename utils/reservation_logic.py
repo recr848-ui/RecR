@@ -10,6 +10,18 @@ from datetime import datetime, timedelta
 # 録音中の予約と次の予約を「隣り合っている」とみなす、番組の終了と開始のずれの上限（秒）
 HAND_OFF_ADJACENT_TOLERANCE_SECONDS = 60
 
+# 放送日の切り替わる時刻。radikoの番組表は朝5時から翌朝5時までを1日とする
+BROADCAST_DAY_START_HOUR = 5
+
+
+def broadcast_date(moment):
+    """日時が属する放送日（date）を求める（0〜4時台は前の日）
+
+    番組表の date_iso と比べる「今日」にはこれを使う。予約の date_iso は実際の
+    カレンダーの日付なので、予約の「今日」には使わない。
+    """
+    return (moment - timedelta(hours=BROADCAST_DAY_START_HOUR)).date()
+
 
 def program_actual_date_iso(date_iso, start_hhmm):
     """番組の date_iso（放送日、5:00始まり）と start（HH:MM）から、
