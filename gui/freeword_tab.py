@@ -255,6 +255,16 @@ class FreewordTabMixin:
             text="曜日は radiko の番組表と同じく朝5時で切り替えます（深夜1時の番組は前の日の曜日）。",
             style="Sub.TLabel", wraplength=720
         ).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(4, 0))
+        ttk.Label(conditions_frame, text="除外ワード：").grid(row=5, column=0, sticky=tk.W, pady=(8, 2))
+        exclude_words_var = tk.StringVar(value=data.get('exclude_words', ''))
+        ttk.Entry(conditions_frame, textvariable=exclude_words_var, width=52).grid(
+            row=5, column=1, sticky=tk.W, pady=(8, 2)
+        )
+        ttk.Label(
+            conditions_frame,
+            text="番組名・概要・出演者のいずれかに含む番組を除きます。空白で区切ると、どれか1つでも含めば除きます。",
+            style="Sub.TLabel", wraplength=720
+        ).grid(row=6, column=0, columnspan=2, sticky=tk.W)
         conditions_frame.columnconfigure(0, minsize=110)
 
         def update_condition_states():
@@ -270,6 +280,7 @@ class FreewordTabMixin:
         def read_conditions():
             """ダイアログの条件を保存用の値にする。入力に誤りがあれば (None, エラー文)"""
             conditions = {'exclude_rerun': exclude_rerun_var.get(),
+                          'exclude_words': exclude_words_var.get().strip(),
                           'weekdays': None, 'time_from': '', 'time_to': ''}
             if weekday_on_var.get():
                 days = [d for d in range(7) if weekday_vars[d].get()]
@@ -318,7 +329,7 @@ class FreewordTabMixin:
         preview_tree.column("time", width=95, anchor=tk.W)
         preview_tree.column("title", width=300, anchor=tk.W)
         preview_tree.column("pfm", width=170, anchor=tk.W)
-        preview_tree.column("note", width=60, anchor=tk.W)
+        preview_tree.column("note", width=90, anchor=tk.W)
         for column in preview_columns:
             preview_tree.heading(column, anchor=tk.W)
         preview_tree.tag_configure("excluded", foreground=self.colors["sub"])

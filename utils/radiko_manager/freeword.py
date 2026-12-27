@@ -46,6 +46,11 @@ def program_haystack(program):
     ]).lower()
 
 
+def excluded_by_words(exclude_words, haystack):
+    """空白区切りの除外ワードのどれか1つでもhaystackに含まれるか"""
+    return any(word in haystack for word in (exclude_words or '').lower().split())
+
+
 def is_rerun_title(title, station):
     """番組名に再放送の印があるか（説明文は見ない。本放送の説明文にも
     「再放送：毎週（日）…」と書く局があるため）"""
@@ -80,11 +85,13 @@ def _start_in_time_range(start, time_from, time_to):
 
 def freeword_exclusion_reason(freeword, station, program):
     """キーワードに一致した番組を、フリーワードの条件で除くときの理由
-    （除かないなら None）。理由は「再放送」「曜日」「時間帯」のいずれか
+    （除かないなら None）。理由は「除外ワード」「再放送」「曜日」「時間帯」のいずれか
 
     曜日は radiko の放送日（5時始まり、番組の date_iso）で数える。深夜1時の番組は
     前の日の曜日になる。
     """
+    if excluded_by_words(freeword.get('exclude_words'), program_haystack(program)):
+        return "除外ワード"
     if freeword.get('exclude_rerun') and is_rerun_title(program.get('title'), station):
         return "再放送"
     weekdays = freeword.get('weekdays')
@@ -117,6 +124,9 @@ def describe_freeword_conditions(freeword):
             parts.append("".join(WEEKDAY_LABELS[d] for d in days) or "曜日なし")
     if freeword.get('time_from') and freeword.get('time_to'):
         parts.append(f"{freeword['time_from']}〜{freeword['time_to']}")
+    words = (freeword.get('exclude_words') or '').split()
+    if words:
+        parts.append(f"除外：{' '.join(words)}")
     return "・".join(parts)
 
 
@@ -326,7 +336,7 @@ class FreewordMixin:
 
         実際に予約が作られるかどうかを保存前に確認できるよう、フリーワード登録
         ダイアログのプレビュー表示用に用意した検索専用メソッド（このメソッド自体は
-        予約を作成しない）。再放送・曜日・時間帯の条件はここでは見ないので、
+        予約を作成しない）。除外ワード・再放送・曜日・時間帯の条件はここでは見ないので、
         呼び出し側で freeword_exclusion_reason を使って分ける。
 
         Args:

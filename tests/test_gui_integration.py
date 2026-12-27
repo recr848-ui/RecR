@@ -1543,6 +1543,7 @@ def test_new_freeword_excludes_reruns_by_default_but_old_ones_keep_behavior(app)
     new = next(fw for fw in app.manager.load_freewords() if fw['keyword'] == "新しいキーワード")
     assert new['exclude_rerun'] is True
     assert new['weekdays'] is None and new['time_from'] == ''
+    assert new['exclude_words'] == ''
 
     old = app.manager.add_freeword({'keyword': "古いキーワード", 'stations': ['TBS']})
     dialog = _open_freeword_dialog(app, existing=old)

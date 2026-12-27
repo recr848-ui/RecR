@@ -133,6 +133,7 @@ _RESERVATION_OPTIONAL = {
 _FREEWORD_OPTIONAL = {
     'enabled': _is_bool,
     'exclude_rerun': _is_bool,
+    'exclude_words': _is_text,
     'weekdays': _optional(lambda v: isinstance(v, list) and all(_is_weekday(d) for d in v)),
     'time_from': _optional(_is_text),
     'time_to': _optional(_is_text),

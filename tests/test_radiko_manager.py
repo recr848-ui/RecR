@@ -1273,6 +1273,22 @@ def test_describe_freeword_conditions():
     assert describe_freeword_conditions({"weekdays": [0, 2]}) == "月水"
 
 
+@pytest.mark.parametrize("words, excluded", [
+    ("", False),
+    ("落語", True),                # 番組名
+    ("ゲスト", True),              # 概要
+    ("YAMADA", True),              # 出演者（大文字小文字を区別しない）
+    ("漫才　yamada", True),        # 空白区切りはどれか1つ（全角の空白でも区切る）
+    ("漫才 講談", False),
+])
+def test_freeword_exclude_words(words, excluded):
+    from utils.radiko_manager import describe_freeword_conditions, freeword_exclusion_reason
+    fw = {"exclude_words": words}
+    program = {**_cond_program(title="日曜落語"), "desc": "ゲストを迎えて", "pfm": "Yamada"}
+    assert freeword_exclusion_reason(fw, "TBSラジオ", program) == ("除外ワード" if excluded else None)
+    assert describe_freeword_conditions(fw) == (f"除外：{' '.join(words.split())}" if words else "")
+
+
 def test_scan_freewords_skips_reruns_and_removes_pending_rerun_reservation(manager):
     """「再放送は録音しない」を後から付けると、まだ録っていない再放送の予約は消える"""
     freeword = _fw_setup(manager, keyword="青春アドベンチャー")
