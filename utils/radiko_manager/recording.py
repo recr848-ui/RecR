@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class RecordingMixin:
     # 選択可能な録音ファイル形式
     RECORDING_FORMATS = ("aac", "mp3", "m4a")
-    MP3_BITRATE_CHOICES = (128, 192, 256, 320)
+    MP3_BITRATE_CHOICES = (48, 64, 128, 192, 256, 320)
 
     # 選択可能な録音ファイル名の形式。{station}/{title}/{date}(YYYYMMDD)/
     # {time_full}(HHMMSS)/{time_short}(HHMM) が使えるテンプレート文字列。

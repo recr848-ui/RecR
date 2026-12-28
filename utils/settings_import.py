@@ -66,7 +66,7 @@ def _is_folder(value):
 
 
 def _is_bitrate(value):
-    return not isinstance(value, bool) and str(value) in ("128", "192", "256", "320")
+    return not isinstance(value, bool) and str(value) in ("48", "64", "128", "192", "256", "320")
 
 
 # 取り込む設定と、その値の条件。ここに無い項目は取り込まない。設定を増やしたらここにも足す

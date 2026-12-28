@@ -10,7 +10,7 @@ from gui.theme import METER
 DURATION_PRESETS = (30, 60, 90, 120)
 DURATION_MIN, DURATION_MAX = 1, 360
 FORMAT_CHOICES = (("aac", "AAC"), ("m4a", "M4A"), ("mp3", "MP3"))
-BITRATE_CHOICES = ("128", "192", "256", "320")
+BITRATE_CHOICES = ("48", "64", "128", "192", "256", "320")
 
 # タブの並び（内部名, 見出し）。起動時は先頭の番組表を開く
 TABS = (
