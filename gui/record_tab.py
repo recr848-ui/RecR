@@ -45,22 +45,22 @@ class RecordTabMixin:
         elif self._tray_icon is not None:
             self._notify_via_tray("録音", f"{station} の録音が完了しました。")
 
-    def _watch_background_recording(self, station):
-        """局: station の録音（予約録音・「今すぐ録音」）が終了したら、
+    def _watch_background_recording(self, recording_id):
+        """録音 recording_id（予約録音・「今すぐ録音」）が終了したら、
         右上の録音中パネルと予約一覧を更新する
 
         録音タブのStart/Stopボタンなど、単一の局しか保持できない手動録音用のUIは
-        一切操作しない。局ごとに独立して監視するため、複数の録音が同時に進行していても
+        一切操作しない。録音ごとに独立して監視するため、複数の録音が同時に進行していても
         互いを上書きしたり、片方の終了を見逃したりしない。録音が完了しても確認ダイアログは出さない。
         """
-        if self.manager.is_recording_active(station):
-            self.root.after(2000, lambda: self._watch_background_recording(station))
+        if self.manager.is_recording_active(recording_id=recording_id):
+            self.root.after(2000, lambda: self._watch_background_recording(recording_id))
         else:
-            self._unregister_active_recording(station)
+            self._unregister_active_recording(recording_id)
             self._refresh_reservation_list()
 
     def start_recording(self):
-        """上部バーで選んでいる局の録音を開始（局が異なれば、予約録音と同時に進行できる）"""
+        """上部バーで選んでいる局の録音を開始（予約録音とは、同じ局でも同時に進行できる）"""
         station = self.schedule_station_var.get()
         duration = self._parse_duration()
         if duration is None:
@@ -70,7 +70,7 @@ class RecordTabMixin:
 
     def _begin_manual_recording(self, station, duration_minutes):
         """指定局の手動録音を実際に開始し、上部バーの録音ボタンを「停止」にする"""
-        if self.manager.is_recording_active(station):
+        if self._is_manually_recording(station):
             messagebox.showerror("エラー", f"{station} は既に録音中です")
             return
 
@@ -98,10 +98,11 @@ class RecordTabMixin:
 
         if success:
             self._manual_recording_station = station
+            self._manual_recording_id = output_path
             self.status_var.set(f"{station} を {duration_minutes} 分間録音中... ({output_path})")
             self._update_record_button()
             self._schedule_recording_watch()
-            self._register_active_recording(station, station, duration_minutes)
+            self._register_active_recording(output_path, station, station, duration_minutes)
         else:
             messagebox.showerror(
                 "録音エラー",
@@ -110,12 +111,13 @@ class RecordTabMixin:
 
     def stop_recording(self):
         """上部バーから開始した手動録音を停止（完了の確認ダイアログは出さない）"""
-        station = self._manual_recording_station
-        if station is None:
+        recording_id = self._manual_recording_id
+        if recording_id is None:
             return
-        self.manager.stop_recording(station)
-        self._unregister_active_recording(station)
+        self.manager.stop_recording(recording_id=recording_id)
+        self._unregister_active_recording(recording_id)
         self._manual_recording_station = None
+        self._manual_recording_id = None
         self.status_var.set("準備完了")
         self._update_record_button()
         if self._recording_watch_job:
@@ -152,12 +154,12 @@ class RecordTabMixin:
         self._reset_eq()
 
     def _schedule_recording_watch(self):
-        """手動録音中の局のバックグラウンドスレッドが（時間経過等で）自然終了していないか監視する"""
-        if self._manual_recording_station is not None and self.manager.is_recording_active(
-            self._manual_recording_station
+        """手動録音のバックグラウンドスレッドが（時間経過等で）自然終了していないか監視する"""
+        if self._manual_recording_id is not None and self.manager.is_recording_active(
+            recording_id=self._manual_recording_id
         ):
             self._recording_watch_job = self.root.after(500, self._schedule_recording_watch)
         else:
             self._recording_watch_job = None
-            if self._manual_recording_station is not None:
+            if self._manual_recording_id is not None:
                 self.stop_recording()

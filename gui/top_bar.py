@@ -32,6 +32,7 @@ class TopBarMixin:
         self.status_var = tk.StringVar(value="準備完了")
         self._playing_station = None
         self._manual_recording_station = None
+        self._manual_recording_id = None
         self._recording_watch_job = None
         self._record_menu = None
 

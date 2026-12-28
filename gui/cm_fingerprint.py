@@ -91,7 +91,7 @@ class CmFingerprintMixin:
         オンタイム録音・タイムフリー取得・NHK聴き逃し取得の間は止める。
         """
         parts = []
-        recordings = sorted(self._active_recordings)
+        recordings = self._recording_station_names()
         if recordings:
             parts.append(f"オンタイム録音中（{'、'.join(recordings)}）")
         elif self.manager.is_recording_active():

@@ -225,8 +225,6 @@ class RecRApp(
         # 一部でも録音できたか}。開始失敗・途中中断した予約録音を番組終了まで再開し続ける
         # ための状態（_schedule_reservation_resume）
         self._reservation_resume_state = {}
-        # 局が使用中で開始を見送った (予約ID, 対象日)。ログを1回だけ出すため
-        self._busy_skip_logged = set()
         # 取り逃した予約の自動取得（_run_missed_reservation_recovery）の状態
         self.auto_recover_missed_var = tk.BooleanVar(value=settings.get('auto_recover_missed', True))
         self._missed_recovery_in_progress = False

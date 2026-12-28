@@ -5,8 +5,6 @@ from datetime import datetime
 import ctypes
 import logging
 
-from utils import reservation_logic
-
 logger = logging.getLogger(__name__)
 
 
@@ -130,9 +128,8 @@ class ReservationRunnerMixin:
     def _check_due_reservations(self):
         """開始時刻を迎えた予約があれば録音を開始する
 
-        局が異なれば複数の予約（および手動録音）を同時に進行できる。
-        同じ局が既に録音中の場合はその予約だけ今回は見送り、猶予時間内であれば
-        次回の巡回で再度試みる（実行済みマークは付けない）。
+        複数の予約（および手動録音）は、同じ局でも同時に進行できる。続けて放送される番組は
+        前後マージンの分だけ録音が重なるが、どちらも設定どおりの時刻まで録る。
         """
         due = self.manager.get_due_reservations()
         started_any = False
@@ -157,22 +154,9 @@ class ReservationRunnerMixin:
                 self._notify_reservation_warning(self._area_unavailable_message(station))
                 continue
 
-            if self.manager.recording_reservation_id(station) == reservation['id']:
+            if self.manager.is_recording_active(station, reservation_id=reservation['id']):
                 # この予約自身が録音中（実行済みの印は録音が終わってから付くため、
                 # 開始後も猶予時間のあいだはここに来る）
-                continue
-
-            if self.manager.is_recording_active(station) and not self._hand_off_recording(
-                reservation, start_dt
-            ):
-                # 他の予約や手動録音でその局が使用中。マークせず次回の巡回で再試行する
-                key = (reservation['id'], occurrence_iso)
-                if key not in self._busy_skip_logged:
-                    self._busy_skip_logged.add(key)
-                    logger.info(
-                        f"局が使用中のため予約録音の開始を見送りました（猶予時間内は再試行）: "
-                        f"{station} {occurrence_iso} {reservation.get('start')} {reservation.get('title')}"
-                    )
                 continue
 
             started_any = True
@@ -219,26 +203,6 @@ class ReservationRunnerMixin:
             "PCの場所やネットワーク（VPN・テザリング等）が変わると、radikoのエリアも変わります。"
         )
 
-    def _hand_off_recording(self, reservation, record_start_dt):
-        """同じ局で録音中の、隣り合う前の予約を止めて reservation に場所を空ける
-
-        Returns:
-            bool: 止めて録音できる状態になったか
-        """
-        station = reservation.get('station')
-        prior_id = self.manager.recording_reservation_id(station)
-        info = self._active_recordings.get(station)
-        if prior_id is None or prior_id == reservation['id'] or info is None:
-            return False
-        if not reservation_logic.should_hand_off_recording(
-            datetime.now(), record_start_dt, info['end_dt'],
-            self.manager.recording_margin_seconds, self.RESERVATION_CHECK_INTERVAL_MS / 1000,
-        ):
-            return False
-        logger.info(f"次の予約へ録音を引き継ぎます: {station} 「{info['title']}」→「{reservation.get('title')}」")
-        self.manager.stop_recording(station)
-        return not self.manager.is_recording_active(station)
-
     def _start_reservation_recording(self, reservation, end_dt, occurrence_iso):
         """予約 reservation の録音を、今から end_dt までの長さで開始する
 
@@ -249,7 +213,7 @@ class ReservationRunnerMixin:
             bool: 録音を開始できたか
         """
         station = reservation.get('station')
-        # 分単位に切り上げると end_dt を最大1分過ぎても録音が続き、同じ局の次の予約の冒頭が欠ける
+        # 分単位に切り上げると end_dt を最大1分過ぎても録音が続く
         duration_minutes = max(0.1, (end_dt - datetime.now()).total_seconds() / 60)
         file_format = self.format_var.get()
         try:
@@ -273,8 +237,11 @@ class ReservationRunnerMixin:
                 )
         )
         if success:
-            self._register_active_recording(station, reservation_title or station, duration_minutes)
-            self._watch_background_recording(station)
+            self._register_active_recording(
+                output_path, station, reservation_title or station, duration_minutes,
+                reservation_id=reservation['id'],
+            )
+            self._watch_background_recording(output_path)
         return success
 
     def _schedule_reservation_resume(self, reservation_id, occurrence_iso, end_dt):
@@ -301,7 +268,7 @@ class ReservationRunnerMixin:
     def _resume_reservation_recording(self, reservation_id, occurrence_iso, end_dt):
         """開始失敗・途中中断した予約録音の残りを、新しいファイルに録音し直す
 
-        開始できなければ（通信がまだ復旧していない、同じ局を別の録音が使っている等）、
+        開始できなければ（通信がまだ復旧していない等）、
         番組が終わるまで _schedule_reservation_resume で繰り返し試みる。
         """
         key = (reservation_id, occurrence_iso)
@@ -314,7 +281,7 @@ class ReservationRunnerMixin:
         station = reservation.get('station')
         started = False
         try:
-            if not self.manager.is_recording_active(station):
+            if not self.manager.is_recording_active(station, reservation_id=reservation_id):
                 started = self._start_reservation_recording(reservation, end_dt, occurrence_iso)
         except Exception:
             logger.exception(f"予約録音の再開処理でエラーが発生しました: {station}")

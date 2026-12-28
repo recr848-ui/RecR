@@ -8,22 +8,46 @@ from utils import reservation_logic
 
 
 class ActiveTasksMixin:
-    def _register_active_recording(self, station, title, duration_minutes):
-        """右上パネルに表示する「現在録音中」の情報を登録する"""
+    def _register_active_recording(self, recording_id, station, title, duration_minutes, reservation_id=None):
+        """右上パネルに表示する「現在録音中」の情報を登録する
+
+        同じ局を同時に何本も録音できるので、局ではなく録音ごと（recording_id）に持つ。
+        """
         start_dt = datetime.now()
-        self._active_recordings[station] = {
+        self._active_recordings[recording_id] = {
+            'station': station,
             'title': title,
             'start_dt': start_dt,
             'end_dt': start_dt + timedelta(minutes=duration_minutes),
+            'reservation_id': reservation_id,
         }
         self._refresh_active_recordings_panel()
         self._update_tray_icon_state()
 
-    def _unregister_active_recording(self, station):
-        """録音の終了に伴い、右上パネルからその局の表示を取り除く"""
-        if self._active_recordings.pop(station, None) is not None:
+    def _unregister_active_recording(self, recording_id):
+        """録音の終了に伴い、右上パネルからその録音の表示を取り除く"""
+        if self._active_recordings.pop(recording_id, None) is not None:
             self._refresh_active_recordings_panel()
             self._update_tray_icon_state()
+
+    def _sorted_active_recordings(self):
+        """録音中の (recording_id, 情報) を、局・開始順に並べて返す"""
+        return sorted(
+            self._active_recordings.items(),
+            key=lambda item: (item[1]['station'], item[1].get('start_dt') or datetime.min),
+        )
+
+    def _recording_station_names(self):
+        """録音中の局名（重複なし）"""
+        return sorted({info['station'] for info in self._active_recordings.values()})
+
+    def _is_manually_recording(self, station):
+        """その局を、予約ではない録音（手動・今すぐ録音）で録音中かどうか"""
+        return any(
+            info['station'] == station and info.get('reservation_id') is None
+            and self.manager.is_recording_active(recording_id=recording_id)
+            for recording_id, info in self._active_recordings.items()
+        )
 
     def _register_active_download(self, key, station, ft, title):
         """右上パネルに表示する「タイムフリー取得中」の情報を登録する"""
@@ -114,11 +138,11 @@ class ActiveTasksMixin:
         self._download_progress_labels = {}
 
         items = []
-        for station in sorted(self._active_recordings):
-            info = self._active_recordings[station]
+        for recording_id, info in self._sorted_active_recordings():
+            station = info['station']
             when = f"{info['start_dt'].strftime('%H:%M')}–{info['end_dt'].strftime('%H:%M')}"
             items.append(("● 録音中", "StripRec.TLabel", station, info['title'], when, None,
-                          lambda s=station: self._stop_recording_by_station(s)))
+                          lambda r=recording_id: self._stop_recording_by_id(r)))
         for key in sorted(self._active_downloads):
             entry = self._active_downloads[key]
             station = entry['station']
@@ -184,19 +208,19 @@ class ActiveTasksMixin:
             self._set_app_busy(False)
         self._unregister_active_download(key)
 
-    def _stop_recording_by_station(self, station):
-        """指定局の録音を停止する（手動録音・予約録音のどちらでも使える共通処理）
+    def _stop_recording_by_id(self, recording_id):
+        """指定の録音を停止する（手動録音・予約録音のどちらでも使える共通処理）
 
         上部バーの録音ボタンで始めた録音なら、ボタンの表示も戻すため stop_recording() を経由させる。
         それ以外（予約録音などバックグラウンドの録音）はマネージャーを直接止める。
         """
-        if not station:
+        if not recording_id:
             return
-        if station == self._manual_recording_station:
+        if recording_id == self._manual_recording_id:
             self.stop_recording()
         else:
-            self.manager.stop_recording(station)
-            self._unregister_active_recording(station)
+            self.manager.stop_recording(recording_id=recording_id)
+            self._unregister_active_recording(recording_id)
             self._refresh_reservation_list()
 
     def _stop_selected_reservation_recording(self):
@@ -204,12 +228,14 @@ class ActiveTasksMixin:
         reservations = self._get_selected_reservations()
         if not reservations:
             return
-        stations = {
-            r.get('station') for r in reservations
-            if self.manager.is_recording_active(r.get('station'), reservation_id=r.get('id'))
-        }
-        if not stations:
+        selected = {r.get('id') for r in reservations}
+        recording_ids = [
+            recording_id for recording_id, info in self._active_recordings.items()
+            if info.get('reservation_id') in selected
+            and self.manager.is_recording_active(recording_id=recording_id)
+        ]
+        if not recording_ids:
             messagebox.showinfo("予約録音", "選択した予約の中に、現在録音中のものはありません。")
             return
-        for station in stations:
-            self._stop_recording_by_station(station)
+        for recording_id in recording_ids:
+            self._stop_recording_by_id(recording_id)

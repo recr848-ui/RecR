@@ -7,9 +7,6 @@ RecRApp（src/main.py）はこれらの薄いラッパーとして各メソッ�
 
 from datetime import datetime, timedelta
 
-# 録音中の予約と次の予約を「隣り合っている」とみなす、番組の終了と開始のずれの上限（秒）
-HAND_OFF_ADJACENT_TOLERANCE_SECONDS = 60
-
 # 放送日の切り替わる時刻。radikoの番組表は朝5時から翌朝5時までを1日とする
 BROADCAST_DAY_START_HOUR = 5
 
@@ -70,29 +67,6 @@ def program_air_window(program):
     if end_dt <= start_dt:
         end_dt += timedelta(days=1)
     return start_dt, end_dt
-
-
-def should_hand_off_recording(now, next_record_start, prior_record_end, margin_seconds, lead_seconds):
-    """同じ局で録音中の予約を止めて、次の予約へ切り替えるタイミングかどうかを判定する
-
-    前後マージンがあると、同じ局で続けて放送される番組の録音は重なる。局ごとに同時に
-    録音できるのは1本だけなので、前の録音が終わるのを待つと次の番組の冒頭が欠ける。
-    番組同士が隣り合っている（前の番組が次の番組の開始までに終わる）ときだけ、次の番組の
-    開始の lead_seconds 秒前から切り替える。
-
-    Args:
-        now (datetime): 現在時刻
-        next_record_start (datetime): 次の予約の録音開始時刻（マージン込み）
-        prior_record_end (datetime): 録音中の予約の録音終了時刻（マージン込み）
-        margin_seconds (int): 前後マージンの秒数
-        lead_seconds (int): 次の番組の開始より何秒前から切り替えてよいか
-    """
-    margin = timedelta(seconds=margin_seconds)
-    next_start = next_record_start + margin
-    prior_end = prior_record_end - margin
-    if prior_end > next_start + timedelta(seconds=HAND_OFF_ADJACENT_TOLERANCE_SECONDS):
-        return False
-    return now >= next_start - timedelta(seconds=lead_seconds)
 
 
 def program_matches_reservation(station, program, reservation):
@@ -193,13 +167,13 @@ def reservation_is_overdue_pending(reservation, is_recording_active_fn, now=None
     """予約が「待機中」のまま、録音終了予定時刻を過ぎてしまっているか
     （＝実行されるはずだったのに実行されなかった予約）を判定する
 
-    is_recording_active_fn(station) は、その局が現在録音中かを返す呼び出し可能オブジェクト
-    （RecRAppからは manager.is_recording_active を渡す）。
+    is_recording_active_fn(station, reservation_id=...) は、その予約が現在録音中かを返す
+    呼び出し可能オブジェクト（RecRAppからは manager.is_recording_active を渡す）。
     """
     now = now or datetime.now()
     if reservation.get('last_run_date'):
         return False
-    if is_recording_active_fn(reservation.get('station')):
+    if is_recording_active_fn(reservation.get('station'), reservation_id=reservation.get('id')):
         return False
     occurrence = reservation_occurrence_program_dict(reservation, now=now)
     if occurrence is None:

@@ -1183,26 +1183,49 @@ def test_write_metadata_tags_m4a_uses_filename_as_title_and_program_as_subtitle(
         assert sum(1 for _ in c.decode(audio=0)) == frames_before
 
 
-def test_recording_reservation_id(manager):
-    class AliveThread:
-        def is_alive(self):
-            return True
+class _AliveThread:
+    def __init__(self):
+        self.stopped = False
 
-    assert manager.recording_reservation_id("TBS") is None
-    manager._recordings["TBS"] = {'thread': AliveThread(), 'reservation_id': "abc"}
-    assert manager.recording_reservation_id("TBS") == "abc"
-    manager._recordings["TBS"] = {'thread': AliveThread(), 'reservation_id': None}
-    assert manager.recording_reservation_id("TBS") is None
+    def is_alive(self):
+        return True
+
+    def join(self, timeout=None):
+        self.stopped = True
 
 
-def test_finished_worker_does_not_remove_next_recording_of_same_station(manager, tmp_path):
-    """引き継ぎの後に前の録音スレッドが終わっても、次の録音の登録を消さない"""
+def test_recordings_of_same_station_are_tracked_one_by_one(manager):
+    for recording_id, reservation_id in (("a.aac", "abc"), ("b.aac", None)):
+        manager._recordings[recording_id] = {
+            'thread': _AliveThread(), 'stop_event': threading.Event(), 'station': "TBS",
+            'reservation_id': reservation_id, 'output_path': recording_id,
+        }
+    assert manager.is_recording_active("TBS", reservation_id="abc")
+    assert not manager.is_recording_active("TBS", reservation_id="other")
+    assert manager.is_recording_active(recording_id="b.aac")
+
+    manager.stop_recording(recording_id="a.aac")
+    assert list(manager._recordings) == ["b.aac"]
+    assert manager._recordings["b.aac"]['stop_event'].is_set() is False
+
+    manager.stop_recording("TBS")
+    assert manager._recordings == {}
+
+
+def test_output_path_of_running_recording_is_not_reused(manager, tmp_path):
+    """録音を始めた直後でファイルがまだ無くても、同じ名前にしない"""
+    path = tmp_path / "番組.aac"
+    manager._recordings[str(path)] = {'thread': _AliveThread(), 'output_path': path}
+    assert manager.unique_output_path(path) == tmp_path / "番組_1.aac"
+
+
+def test_finished_worker_removes_only_its_own_recording(manager, tmp_path):
     other = object()
-    manager._recordings["TBS"] = {'thread': other, 'stop_event': None, 'output_path': None}
-    manager._recording_worker(
-        iter([]), threading.Event(), tmp_path / "x.aac", "aac", 192, None, "TBS"
-    )
-    assert manager._recordings["TBS"]['thread'] is other
+    manager._recordings["other.aac"] = {'thread': other}
+    path = tmp_path / "x.aac"
+    manager._recordings[str(path)] = {'thread': threading.current_thread()}
+    manager._recording_worker(iter([]), threading.Event(), path, "aac", 192, None, "TBS")
+    assert list(manager._recordings) == ["other.aac"]
 
 
 # --- フリーワードの条件（再放送・曜日・時間帯） -----------------------------

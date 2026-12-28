@@ -112,7 +112,7 @@ class TrayMixin:
     def _tray_title(self):
         """タスクトレイアイコンのツールチップ（録音中ならその局名と、次の予約）"""
         if self._active_recordings:
-            head = f"RecR - 録音中（{'、'.join(sorted(self._active_recordings))}）"
+            head = f"RecR - 録音中（{'、'.join(self._recording_station_names())}）"
         else:
             head = "RecR"
         return f"{head}\n{self._next_reservation_text()}"[:TRAY_TIP_MAX]
@@ -128,12 +128,13 @@ class TrayMixin:
         item = pystray.MenuItem
         items = [item(_menu_text(self._next_reservation_text()), None, enabled=False), SEPARATOR]
         if self._active_recordings:
-            for station, info in sorted(self._active_recordings.items()):
+            for recording_id, info in self._sorted_active_recordings():
+                station = info['station']
                 title = info.get('title')
                 label = f"録音を停止：{station}" + (f"「{_shorten(title)}」" if title else "")
                 items.append(item(
                     _menu_text(label),
-                    self._tray_action(lambda s=station: self._stop_recording_by_station(s)),
+                    self._tray_action(lambda r=recording_id: self._stop_recording_by_id(r)),
                 ))
             items.append(SEPARATOR)
         items += [
@@ -277,7 +278,7 @@ class TrayMixin:
         lines = []
         parts = []
         if self._active_recordings:
-            parts.append(f"録音中（{'、'.join(sorted(self._active_recordings))}）")
+            parts.append(f"録音中（{'、'.join(self._recording_station_names())}）")
         if self._active_downloads:
             titles = "、".join(
                 f"{e['station']}「{e['title']}」" for e in self._active_downloads.values()

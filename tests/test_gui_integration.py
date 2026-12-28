@@ -1286,7 +1286,7 @@ def test_editing_once_freeword_reservation_makes_it_manual(app):
 def test_cm_fp_busy_reason_reports_recordings_and_downloads(app):
     """CMフィンガープリント取得は、オンタイム録音・タイムフリー/聴き逃し取得の間は止まる"""
     assert app._cm_fp_busy_reason() is None
-    app._active_recordings["TBS"] = {'title': "x", 'start_dt': None, 'end_dt': None}
+    app._active_recordings["a.aac"] = {'station': "TBS", 'title': "x", 'start_dt': None, 'end_dt': None}
     app._active_downloads["NHK-FM|radiru|1"] = {'station': "NHK-FM", 'title': "y"}
     reason = app._cm_fp_busy_reason()
     assert "オンタイム録音中（TBS）" in reason
@@ -1316,66 +1316,79 @@ def test_cm_fp_dialog_saves_settings(app):
     assert not dialog.winfo_exists()
 
 
-def _adjacent_reservations(app, monkeypatch, prior_id="prior", prior_end=None, now=None):
-    """同じ局の録音中の予約と、開始を迎えた次の予約を用意する"""
-    now = now or datetime.now()
-    prior_end = prior_end or now + timedelta(seconds=20)
-    reservation = {'id': "next", 'station': "TBS", 'title': "次の番組", 'start': "01:00", 'end': "01:30"}
-    record_start = now - timedelta(seconds=25)
-    record_end = now + timedelta(minutes=30)
-    monkeypatch.setattr(app.manager, "recording_margin_seconds", 30)
-    monkeypatch.setattr(
-        app.manager, "get_due_reservations",
-        lambda: [(reservation, record_start, record_end, now.date().isoformat())]
-    )
-    active = {'value': True}
-    stopped = []
+def _fake_recordings(app, monkeypatch):
+    """実際には配信を取りに行かず、録音の開始・停止だけを記録する"""
+    active = {}
 
-    def stop_recording(station=None):
-        stopped.append(station)
-        active['value'] = False
+    def start_recording(station, duration, reservation_id=None, **kwargs):
+        recording_id = f"{station}_{len(active)}.aac"
+        active[recording_id] = (station, reservation_id)
+        return True, recording_id
 
-    monkeypatch.setattr(app.manager, "is_recording_active", lambda *a, **k: active['value'])
-    monkeypatch.setattr(app.manager, "recording_reservation_id", lambda station: prior_id)
+    def is_recording_active(station=None, reservation_id=None, recording_id=None):
+        return any(
+            (station is None or st == station)
+            and (reservation_id is None or rid == reservation_id)
+            and (recording_id is None or key == recording_id)
+            for key, (st, rid) in active.items()
+        )
+
+    def stop_recording(station=None, recording_id=None):
+        for key, (st, _) in list(active.items()):
+            if (station is None or st == station) and (recording_id is None or key == recording_id):
+                del active[key]
+
+    monkeypatch.setattr(app.manager, "start_recording", start_recording)
+    monkeypatch.setattr(app.manager, "is_recording_active", is_recording_active)
     monkeypatch.setattr(app.manager, "stop_recording", stop_recording)
-    app._active_recordings["TBS"] = {'title': "前の番組", 'start_dt': now, 'end_dt': prior_end}
-    started = []
-    monkeypatch.setattr(
-        app, "_start_reservation_recording", lambda *a: started.append(a) or True
-    )
-    return stopped, started
+    monkeypatch.setattr(app.manager, "is_station_in_area", lambda station: True)
+    return active
 
 
-def test_adjacent_reservation_takes_over_recording_of_same_station(app, monkeypatch):
-    """同じ局で続く番組は、次の番組の開始で録音を引き継ぐ（冒頭を欠かさない）"""
-    stopped, started = _adjacent_reservations(app, monkeypatch)
-    app._check_due_reservations()
-    assert stopped == ["TBS"]
-    assert len(started) == 1
-
-
-def test_manual_recording_is_not_taken_over(app, monkeypatch):
-    stopped, started = _adjacent_reservations(app, monkeypatch, prior_id=None)
-    app._check_due_reservations()
-    assert stopped == [] and started == []
-
-
-def test_same_reservation_does_not_take_over_itself(app, monkeypatch):
-    """録音を始めた直後の巡回で、同じ予約が自分自身を止めない"""
-    stopped, started = _adjacent_reservations(app, monkeypatch, prior_id="next")
-    app._check_due_reservations()
-    assert stopped == [] and started == []
-    # 自分の録音なので「局が使用中のため見送り」とは記録しない
-    assert not app._busy_skip_logged
-
-
-def test_overlapping_reservation_does_not_cut_running_recording(app, monkeypatch):
+def _due(app, monkeypatch, *reservation_ids, station="TBS"):
     now = datetime.now()
-    stopped, started = _adjacent_reservations(
-        app, monkeypatch, prior_end=now + timedelta(minutes=20), now=now
-    )
+    due = [
+        ({'id': rid, 'station': station, 'title': rid, 'start': "01:00", 'end': "01:30"},
+         now, now + timedelta(minutes=30), now.date().isoformat())
+        for rid in reservation_ids
+    ]
+    monkeypatch.setattr(app.manager, "get_due_reservations", lambda: due)
+
+
+def test_reservations_on_same_station_record_side_by_side(app, monkeypatch):
+    """同じ局で続く番組は、前の録音を止めずに次の録音を始める。3本重なってもよい"""
+    active = _fake_recordings(app, monkeypatch)
+    for reservation_id in ("first", "second", "third"):
+        _due(app, monkeypatch, reservation_id)
+        app._check_due_reservations()
+        app._check_due_reservations()  # 同じ予約は二重に始めない
+    assert sorted(rid for _, rid in active.values()) == ["first", "second", "third"]
+    assert len(app._active_recordings) == 3
+    assert len([i for i in app._build_tray_menu().items if i.text.startswith("録音を停止")]) == 3
+    assert app._recording_station_names() == ["TBS"]
+
+    # 停止は1本ずつ
+    second = next(key for key, (_, rid) in active.items() if rid == "second")
+    app._stop_recording_by_id(second)
+    assert sorted(rid for _, rid in active.values()) == ["first", "third"]
+    assert len(app._active_recordings) == 2
+    app._active_recordings.clear()
+
+
+def test_reservation_starts_while_station_is_recorded_manually(app, monkeypatch):
+    """手動録音中の局でも予約録音が始まり、手動録音は止まらない"""
+    active = _fake_recordings(app, monkeypatch)
+    station = app.schedule_station_var.get()
+    app.duration_var.set("30")
+    app._toggle_recording()
+    _due(app, monkeypatch, "reserved", station=station)
     app._check_due_reservations()
-    assert stopped == [] and started == []
+    assert sorted(str(rid) for _, rid in active.values()) == ["None", "reserved"]
+
+    app._toggle_recording()  # 手動録音の停止は、予約録音に影響しない
+    assert [rid for _, rid in active.values()] == ["reserved"]
+    assert app._manual_recording_station is None
+    app._active_recordings.clear()
 
 
 # --- 接続元のエリアが変わったとき ----------------------------------------------------
@@ -1911,8 +1924,8 @@ def test_manual_recording_turns_record_button_into_stop(app, monkeypatch):
         return True, "dummy.aac"
 
     monkeypatch.setattr(app.manager, "start_recording", fake_start)
-    monkeypatch.setattr(app.manager, "is_recording_active", lambda st, **k: active["on"])
-    monkeypatch.setattr(app.manager, "stop_recording", lambda st: active.update(on=False))
+    monkeypatch.setattr(app.manager, "is_recording_active", lambda *a, **k: active["on"])
+    monkeypatch.setattr(app.manager, "stop_recording", lambda **k: active.update(on=False))
     app.duration_var.set("30")
     app._toggle_recording()
     assert app._manual_recording_station == station
@@ -2530,7 +2543,7 @@ def test_tray_icon_uses_app_icon_and_marks_recording(app, monkeypatch):
     red = tuple(int(TRAY["recording"][i:i + 2], 16) for i in (1, 3, 5)) + (255,)
     monkeypatch.setattr(app, "_active_recordings", {})
     idle = app._create_tray_image()
-    monkeypatch.setattr(app, "_active_recordings", {"NHK-FM": {'title': '番組'}})
+    monkeypatch.setattr(app, "_active_recordings", {"a.aac": {'station': "NHK-FM", 'title': '番組'}})
     recording = app._create_tray_image()
     assert idle.size == recording.size == (64, 64)
     assert idle.getpixel((44, 44)) != red
@@ -2547,8 +2560,8 @@ def test_tray_shows_next_reservation_and_recording_stop_items(app, monkeypatch):
     assert app._next_reservation_text().startswith("次：")
     assert "NHK-FM「R&Bの時間」" in app._tray_title()
 
-    app._active_recordings["TBSラジオ"] = {
-        'title': "録音中の番組", 'start_dt': datetime.now(), 'end_dt': datetime.now(),
+    app._active_recordings["a.aac"] = {
+        'station': "TBSラジオ", 'title': "録音中の番組", 'start_dt': datetime.now(), 'end_dt': datetime.now(),
     }
     labels = [item.text for item in app._build_tray_menu().items]
     assert labels[0].startswith("次：") and "R&&Bの時間" in labels[0]
@@ -2556,17 +2569,17 @@ def test_tray_shows_next_reservation_and_recording_stop_items(app, monkeypatch):
     assert labels[-4:] == ["表示する", "録音保存先フォルダを開く", pystray.Menu.SEPARATOR.text, "終了する"]
 
     stopped = []
-    monkeypatch.setattr(app, "_stop_recording_by_station", lambda station: stopped.append(station))
+    monkeypatch.setattr(app, "_stop_recording_by_id", lambda recording_id: stopped.append(recording_id))
     stop_item = next(i for i in app._build_tray_menu().items if i.text.startswith("録音を停止"))
     stop_item(None)
     app.root.update()
-    assert stopped == ["TBSラジオ"]
+    assert stopped == ["a.aac"]
     app._active_recordings.clear()
 
 
 def test_tray_title_fits_windows_limit(app):
     _add_reservation_starting_in(app, 60, "とても長い番組名" * 20)
-    app._active_recordings.update({f"局{i}": {'title': ""} for i in range(30)})
+    app._active_recordings.update({f"{i}.aac": {'station': f"局{i}", 'title': ""} for i in range(30)})
     assert len(app._tray_title()) <= 127
     app._active_recordings.clear()
 

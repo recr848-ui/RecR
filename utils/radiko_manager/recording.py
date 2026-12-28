@@ -67,14 +67,17 @@ class RecordingMixin:
         （時刻を含まない/分単位までのファイル名形式では、同じ局・番組・日の
         録音が複数回行われると同名になり得るため）
         """
-        if not path.exists():
-            return path
-        counter = 1
-        while True:
-            candidate = path.with_name(f"{path.stem}_{counter}{path.suffix}")
-            if not candidate.exists():
-                return candidate
+        # 録音を始めた直後はまだファイルが無いので、進行中の録音の保存先も使用中とみなす
+        with self._recordings_lock:
+            in_use = {str(e['output_path']) for e in self._recordings.values() if e.get('output_path')}
+        with self._downloads_lock:
+            in_use |= {str(e['output_path']) for e in self._downloads.values() if e.get('output_path')}
+        candidate = path
+        counter = 0
+        while candidate.exists() or str(candidate) in in_use:
             counter += 1
+            candidate = path.with_name(f"{path.stem}_{counter}{path.suffix}")
+        return candidate
 
     def build_recording_filename(self, filename_pattern, station, title, dt, ext):
         """_build_recording_filenameの公開ラッパー（radiko以外の取得元でも同じ命名規則を使うため）"""
@@ -86,7 +89,7 @@ class RecordingMixin:
 
     def start_recording(self, station, duration, file_format="aac", mp3_bitrate=192, on_complete=None,
                          title=None, filename_pattern=None, metadata=None, reservation_id=None):
-        """ラジコストリームの録音を開始する（局が異なれば複数を同時に録音できる）
+        """ラジコストリームの録音を開始する（同じ局を含め、複数を同時に録音できる）
 
         Args:
             station (str): ステーション名
@@ -110,13 +113,14 @@ class RecordingMixin:
                 含む辞書。未指定のキーは書き込まない
             reservation_id (str または None): 予約録音から呼ばれた場合の予約ID。
                 is_recording_active(station, reservation_id=...) で、どの予約が
-                実際に録音中かを区別するために使う。手動録音の場合はNone
+                録音中かを区別するために使う。手動録音の場合はNone
 
         Returns:
-            (bool, str または None): (録音開始に成功したか, 保存先ファイルパス文字列)
+            (bool, str または None): (録音開始に成功したか, 保存先ファイルパス文字列)。
+            保存先は、この録音を指すID（recording_id）としても使う
         """
-        if self.is_recording_active(station):
-            logger.warning(f"録音開始スキップ: {station} は既に録音中です")
+        if reservation_id is not None and self.is_recording_active(station, reservation_id=reservation_id):
+            logger.warning(f"録音開始スキップ: {station} のこの予約は既に録音中です")
             return False, None
 
         station_id = self.station_mapping.get(station)
@@ -166,12 +170,13 @@ class RecordingMixin:
                 output_path, file_format, mp3_bitrate, duration * 60, station, on_complete,
                 metadata,
             ),
+            kwargs={'registry_key': str(output_path)},
             daemon=True,
         )
         with self._recordings_lock:
-            self._recordings[station] = {
+            self._recordings[str(output_path)] = {
                 'thread': thread, 'stop_event': stop_event, 'output_path': output_path,
-                'reservation_id': reservation_id,
+                'station': station, 'reservation_id': reservation_id,
             }
         thread.start()
         logger.info(f"録音開始: {station} ({round(duration, 1):g}分, {file_format}) -> {output_path}")
@@ -253,7 +258,7 @@ class RecordingMixin:
                 呼ばれるため、GUI操作を行う場合は呼び出し側でメインスレッドへのディスパッチが必要
             その他の引数は start_recording と同じ意味。
 
-        ライブ録音（self._recordings、局名をキーに多重実行を防止）とは別の
+        ライブ録音（self._recordings、保存先をキーにする）とは別の
         名前空間（self._downloads、"局名|ft"をキー）で多重実行を防止するため、
         同じ局のライブ録音中でもタイムフリーのダウンロードは独立して実行できる。
 
@@ -374,7 +379,7 @@ class RecordingMixin:
 
         registry/registry_key は多重実行防止用の辞書とそのキー
         （ライブ録音は self._recordings、タイムフリーは self._downloads）。
-        未指定なら self._recordings と station を使う。
+        未指定なら self._recordings と保存先のパスを使う。
 
         認証切れ・通信エラー等でセグメントを1つも取得できなかった場合、
         例外はこの関数内で捕捉されるだけで呼び出し元には伝わらないため、
@@ -389,7 +394,7 @@ class RecordingMixin:
         if registry_lock is None:
             registry_lock = self._recordings_lock
         if registry_key is None:
-            registry_key = station
+            registry_key = str(output_path)
 
         start_time = time.monotonic()
         raw_file = None
@@ -495,7 +500,7 @@ class RecordingMixin:
                 self._levels = [0.0] * self.EQ_NUM_BANDS
                 self._lr_levels = [0.0, 0.0]
             with registry_lock:
-                # stop_recording の待ち時間を過ぎてから終わった場合、同じ局の次の録音が
+                # stop の待ち時間を過ぎてから終わった場合、同じキーで次の実行が
                 # 既に登録されていることがある。それを消さないよう自分の分だけ取り除く
                 entry = registry.get(registry_key)
                 if entry is not None and entry.get('thread') in (None, threading.current_thread()):
@@ -510,50 +515,39 @@ class RecordingMixin:
                 except Exception:
                     logger.exception("Error in recording on_complete callback")
 
-    def is_recording_active(self, station=None, reservation_id=None):
-        """録音中かどうか
+    def is_recording_active(self, station=None, reservation_id=None, recording_id=None):
+        """録音中かどうか（引数を指定すると、すべてに当てはまる録音があるかを調べる）
 
         Args:
-            station (str または None): 指定した局が録音中かを調べる。
-                Noneの場合はいずれかの局が録音中であればTrue
-            reservation_id (str または None): 指定した場合、その局で録音中なのが
-                この予約IDによるものかどうかまで区別する。局が同じでも別の予約
-                （や手動録音）による録音であればFalseを返す
+            station (str または None): 局
+            reservation_id (str または None): 予約ID
+            recording_id (str または None): start_recording が返した保存先のパス
         """
         with self._recordings_lock:
-            if station is not None:
-                entry = self._recordings.get(station)
-                if not entry or not entry['thread'].is_alive():
-                    return False
-                if reservation_id is not None:
-                    return entry.get('reservation_id') == reservation_id
-                return True
-            return any(entry['thread'].is_alive() for entry in self._recordings.values())
-
-    def recording_reservation_id(self, station):
-        """指定した局で録音中の予約ID（録音中でない、または手動録音なら None）"""
-        with self._recordings_lock:
-            entry = self._recordings.get(station)
-            if not entry or not entry['thread'].is_alive():
-                return None
-            return entry.get('reservation_id')
-
-    def stop_recording(self, station=None):
-        """録音を停止する
-
-        Args:
-            station (str または None): 指定した局の録音のみ停止する。
-                Noneの場合は現在進行中の全ての録音を停止する（アプリ終了時等）
-        """
-        with self._recordings_lock:
-            targets = (
-                {station: self._recordings[station]} if station is not None and station in self._recordings
-                else dict(self._recordings) if station is None
-                else {}
+            return any(
+                entry['thread'].is_alive()
+                and (station is None or entry.get('station') == station)
+                and (reservation_id is None or entry.get('reservation_id') == reservation_id)
+                and (recording_id is None or key == recording_id)
+                for key, entry in self._recordings.items()
             )
 
+    def stop_recording(self, station=None, recording_id=None):
+        """録音を停止する（引数が無ければ、進行中の全ての録音を停止する。アプリ終了時等）
+
+        Args:
+            station (str または None): 指定した局の録音をすべて停止する
+            recording_id (str または None): 指定した1件だけ停止する
+        """
+        with self._recordings_lock:
+            targets = {
+                key: entry for key, entry in self._recordings.items()
+                if (station is None or entry.get('station') == station)
+                and (recording_id is None or key == recording_id)
+            }
+
         if targets:
-            logger.info(f"録音停止要求: {', '.join(targets.keys())}")
+            logger.info(f"録音停止要求: {', '.join(e.get('station', '') for e in targets.values())}")
 
         for entry in targets.values():
             entry['stop_event'].set()
@@ -562,5 +556,5 @@ class RecordingMixin:
                 entry['thread'].join(timeout=5)
 
         with self._recordings_lock:
-            for st in targets:
-                self._recordings.pop(st, None)
+            for key in targets:
+                self._recordings.pop(key, None)

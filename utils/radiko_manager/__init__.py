@@ -111,8 +111,8 @@ class RadikoManager(
 
         self.output_dir = Path.home() / "Music" / "RecR"
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        # 局名 -> {'thread', 'stop_event', 'output_path'} で、局ごとに独立した録音を
-        # 複数同時に管理する（局が異なれば並行録音でき、同じ局は多重録音しない）
+        # 保存先のパス -> {'thread', 'stop_event', 'output_path', 'station', 'reservation_id'} で、
+        # 録音を1件ずつ独立して管理する（同じ局でも並行して録音できる）
         self._recordings = {}
         self._recordings_lock = threading.Lock()
 

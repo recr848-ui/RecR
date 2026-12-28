@@ -44,7 +44,7 @@ class ReservationTabMixin:
         """現在放送中の番組をダブルクリックした時: 確認の上、残り時間分をその場で録音開始する
 
         録音タブのStart/Stopボタンは常に1局分しか状態を保持できないため、ここでは
-        使わず、局ごとに独立して追跡する_watch_background_recordingに任せる。
+        使わず、録音ごとに独立して追跡する_watch_background_recordingに任せる。
         こうすることで、複数局を続けて「今すぐ録音」しても互いを上書きしない。
         """
         station = self.schedule_station_var.get()
@@ -53,7 +53,7 @@ class ReservationTabMixin:
             "録音", f"「{title}」は現在放送中です。今すぐ録音を開始しますか？"
         ):
             return
-        if self.manager.is_recording_active(station):
+        if self._is_manually_recording(station):
             messagebox.showerror("エラー", f"{station} は既に録音中です")
             return
 
@@ -78,8 +78,8 @@ class ReservationTabMixin:
             self._set_app_busy(False)
 
         if success:
-            self._register_active_recording(station, title, duration_minutes)
-            self._watch_background_recording(station)
+            self._register_active_recording(output_path, station, title, duration_minutes)
+            self._watch_background_recording(output_path)
         else:
             messagebox.showerror(
                 "録音エラー",
@@ -322,7 +322,7 @@ class ReservationTabMixin:
             r for r in self.manager.load_reservations()
             if r.get('repeat') != 'weekly'
             and (r.get('last_run_date') or r.get('timefree_downloaded'))
-            and not self.manager.is_recording_active(r.get('station'))
+            and not self.manager.is_recording_active(r.get('station'), reservation_id=r.get('id'))
         ]
         if not finished:
             messagebox.showinfo("予約の削除", "削除対象の終了した予約はありません。")
