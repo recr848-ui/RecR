@@ -39,7 +39,40 @@ def parse_int_in_range(text, label, minimum, maximum):
     return value, None
 
 
+def margin_label(seconds):
+    """マージンの秒数の画面での表し方（選択肢に無い値も、そのまま表示できるようにする）"""
+    return MARGIN_LABELS.get(seconds, f"{seconds}秒")
+
+
 class SettingsDialogMixin:
+    def _create_margin_selectors(self, parent, data):
+        """予約・キーワードの登録画面の「前 [　] 後 [　]」。(部品, 読み取る関数) を返す
+
+        「設定に合わせる」を選んだ側は None（その時々の設定画面の値を使う）。
+        """
+        frame = ttk.Frame(parent)
+        selectors = {}
+        for key, label, default in (
+            ('margin_before', "前", self.manager.recording_margin_before_seconds),
+            ('margin_after', "後", self.manager.recording_margin_after_seconds),
+        ):
+            choices = {f"設定に合わせる（{margin_label(default)}）": None}
+            choices.update({name: seconds for seconds, name in MARGIN_LABELS.items()})
+            current = data.get(key)
+            if current is not None:
+                choices[margin_label(current)] = current
+            var = tk.StringVar(value=next(name for name, v in choices.items() if v == current))
+            ttk.Label(frame, text=label).pack(side=tk.LEFT, padx=(16 if selectors else 0, 6))
+            ttk.Combobox(
+                frame, textvariable=var, values=list(choices), state="readonly", width=20
+            ).pack(side=tk.LEFT)
+            selectors[key] = (var, choices)
+
+        def read():
+            return {key: choices[var.get()] for key, (var, choices) in selectors.items()}
+
+        return frame, read
+
     def _open_settings_dialog(self):
         """メニュー「設定」→「設定...」: 設定画面を開く"""
         dialog, body, buttons = self._create_dialog("設定", "設定")
@@ -136,10 +169,16 @@ class SettingsDialogMixin:
 
         # ---- 予約 ----
         section(left, "予約")
-        margin_var = tk.StringVar(value=MARGIN_LABELS.get(self.recording_margin_var.get(), "なし"))
-        field(left, "前後マージン", ttk.Combobox(
-            left, textvariable=margin_var, values=list(MARGIN_LABELS.values()), state="readonly", width=12
-        ))
+        margin_vars = {}
+        for key, label, variable in (
+            ('margin_before', "録音前のマージン", self.recording_margin_before_var),
+            ('margin_after', "録音後のマージン", self.recording_margin_after_var),
+        ):
+            margin_vars[key] = tk.StringVar(value=margin_label(variable.get()))
+            field(left, label, ttk.Combobox(
+                left, textvariable=margin_vars[key], values=list(MARGIN_LABELS.values()),
+                state="readonly", width=12
+            ))
         prevent_sleep_var = tk.BooleanVar(value=self.prevent_sleep_var.get())
         full_row(left, ttk.Checkbutton(
             left, text="予約待機中・録音中は自動スリープを抑止する", variable=prevent_sleep_var
@@ -210,7 +249,9 @@ class SettingsDialogMixin:
                 'bitrate': next((b for b, name in bitrate_labels.items() if name == bitrate_var.get()),
                                 self.bitrate_var.get()),
                 'filename_pattern': pattern_key(),
-                'margin': next(s for s, name in MARGIN_LABELS.items() if name == margin_var.get()),
+                **{key: next((s for s, name in MARGIN_LABELS.items() if name == var.get()),
+                             getattr(self, f'recording_{key}_var').get())
+                   for key, var in margin_vars.items()},
                 'prevent_sleep': prevent_sleep_var.get(),
                 'auto_recover': auto_recover_var.get(),
                 'fetch_days': numbers['fetch_days'],
@@ -241,7 +282,8 @@ class SettingsDialogMixin:
             ('format', self.format_var, self._on_format_changed),
             ('bitrate', self.bitrate_var, self._on_bitrate_changed),
             ('filename_pattern', self.filename_pattern_var, self._on_filename_pattern_changed),
-            ('margin', self.recording_margin_var, self._on_recording_margin_changed),
+            ('margin_before', self.recording_margin_before_var, self._on_recording_margin_changed),
+            ('margin_after', self.recording_margin_after_var, self._on_recording_margin_changed),
             ('prevent_sleep', self.prevent_sleep_var, self._on_prevent_sleep_changed),
             ('auto_recover', self.auto_recover_missed_var, self._on_auto_recover_missed_changed),
             ('default_station', self.default_station_var, self._on_default_station_changed),

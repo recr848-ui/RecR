@@ -178,10 +178,16 @@ class RecRApp(
         self.manager.max_concurrent_timefree_downloads = settings.get(
             'max_concurrent_timefree_downloads', self.manager.max_concurrent_timefree_downloads
         )
-        self.manager.recording_margin_seconds = settings.get(
-            'recording_margin_seconds', self.manager.recording_margin_seconds
+        # Ver1.36以前は前後共通の1つの値だったので、分かれた設定が無ければそれを引き継ぐ
+        shared_margin = settings.get('recording_margin_seconds', 0)
+        self.manager.recording_margin_before_seconds = settings.get(
+            'recording_margin_before_seconds', shared_margin
         )
-        self.recording_margin_var = tk.IntVar(value=self.manager.recording_margin_seconds)
+        self.manager.recording_margin_after_seconds = settings.get(
+            'recording_margin_after_seconds', shared_margin
+        )
+        self.recording_margin_before_var = tk.IntVar(value=self.manager.recording_margin_before_seconds)
+        self.recording_margin_after_var = tk.IntVar(value=self.manager.recording_margin_after_seconds)
         # CMカット用の音声フィンガープリント取得（毎日指定時刻にタイムフリーで前日分を取る）
         self.cm_fp_collector = FingerprintCollector(self.manager, self._cm_fp_busy_reason, LOG_DIR)
         self.cm_fp_collector.update_settings(settings)

@@ -84,7 +84,9 @@ SETTING_CHECKS = {
     ),
     'recording_format': _is_one_of('aac', 'mp3', 'm4a'),
     'mp3_bitrate': _is_bitrate,
-    'recording_margin_seconds': _is_int(0, 120),
+    'recording_margin_seconds': _is_int(0, 120),  # Ver1.36以前の、前後共通の値
+    'recording_margin_before_seconds': _is_int(0, 120),
+    'recording_margin_after_seconds': _is_int(0, 120),
     'max_concurrent_timefree_downloads': _is_int(1, 10),
     'schedule_font_size': _is_one_of('small', 'medium', 'large'),
     'output_dir': _is_folder,
@@ -129,6 +131,8 @@ _RESERVATION_OPTIONAL = {
     'keyword_id': _optional(_is_text),
     'timefree_downloaded': _is_bool,
     'auto_recovery': _optional(_is_recovery_state),
+    'margin_before': _optional(_is_int(0, 120)),
+    'margin_after': _optional(_is_int(0, 120)),
 }
 _FREEWORD_OPTIONAL = {
     'enabled': _is_bool,
@@ -137,6 +141,8 @@ _FREEWORD_OPTIONAL = {
     'weekdays': _optional(lambda v: isinstance(v, list) and all(_is_weekday(d) for d in v)),
     'time_from': _optional(_is_text),
     'time_to': _optional(_is_text),
+    'margin_before': _optional(_is_int(0, 120)),
+    'margin_after': _optional(_is_int(0, 120)),
 }
 
 
@@ -216,6 +222,11 @@ def clean_import(imported):
             skipped.append(f"設定「{key}」")
     if 'mp3_bitrate' in settings:
         settings['mp3_bitrate'] = str(settings['mp3_bitrate'])
+
+    # 前後共通の値だけのファイル（Ver1.36以前）は、取り込み先の今の値より優先して前後の両方にする
+    if 'recording_margin_seconds' in settings:
+        for key in ('recording_margin_before_seconds', 'recording_margin_after_seconds'):
+            settings.setdefault(key, settings['recording_margin_seconds'])
 
     result = {'settings': settings, 'reservations': None, 'freewords': None, 'skipped': skipped}
     for name, label, raw, check in (

@@ -176,12 +176,21 @@ class StorageMixin:
             return False
         return target == date
 
+    def reservation_margins(self, reservation):
+        """予約の録音に足す (開始前, 終了後) の秒数。予約に指定が無ければ設定の値"""
+        before = reservation.get('margin_before')
+        after = reservation.get('margin_after')
+        return (
+            self.recording_margin_before_seconds if before is None else before,
+            self.recording_margin_after_seconds if after is None else after,
+        )
+
     def get_due_reservations(self):
         """今まさに開始すべき（開始時刻を過ぎて猶予時間内であり、終了時刻はまだ来ていない）
         有効な予約録音の一覧を返す
 
-        recording_margin_seconds が設定されていれば、実際に録音すべき開始・終了時刻
-        （record_start_dt/record_end_dt）はその分だけ前後に広げる（番組表の時刻と実際の
+        前後マージン（予約ごとの指定が無ければ設定の値）があれば、実際に録音すべき開始・
+        終了時刻（record_start_dt/record_end_dt）はその分だけ前後に広げる（番組表の時刻と実際の
         配信のわずかなズレを吸収するため）。occurrence_iso（重複実行防止・状態記録に
         使う対象日）はマージンの影響を受けない、番組本来の予定日のまま。
 
@@ -189,11 +198,11 @@ class StorageMixin:
             list: [(reservation_dict, record_start_dt, record_end_dt, occurrence_iso), ...]
         """
         now = datetime.now()
-        margin = timedelta(seconds=self.recording_margin_seconds)
         due = []
         for res in self._load_reservations_file():
             if not res.get('enabled', True):
                 continue
+            margin_before, margin_after = self.reservation_margins(res)
 
             # 0:00開始などはマージンで録音開始が前日になるため、翌日の回も調べる
             for occurrence_date in (now.date(), now.date() + timedelta(days=1)):
@@ -217,8 +226,8 @@ class StorageMixin:
                 if end_dt <= start_dt:
                     end_dt += timedelta(days=1)
 
-                record_start_dt = start_dt - margin
-                record_end_dt = end_dt + margin
+                record_start_dt = start_dt - timedelta(seconds=margin_before)
+                record_end_dt = end_dt + timedelta(seconds=margin_after)
 
                 # 猶予は番組の開始時刻から数える（マージンを大きくしても、遅れて起動できる幅を減らさない）
                 grace_end = start_dt + timedelta(seconds=self.RESERVATION_GRACE_SECONDS)

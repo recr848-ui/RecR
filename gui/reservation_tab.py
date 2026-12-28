@@ -480,6 +480,11 @@ class ReservationTabMixin:
         ttk.Entry(frame, textvariable=title_var, width=36).grid(row=row, column=1, sticky=tk.W, pady=pady)
         row += 1
 
+        ttk.Label(frame, text="マージン：").grid(row=row, column=0, sticky=tk.W, pady=pady)
+        margin_frame, read_margins = self._create_margin_selectors(frame, data)
+        margin_frame.grid(row=row, column=1, sticky=tk.W, pady=pady)
+        row += 1
+
         def on_save():
             if not station_var.get():
                 messagebox.showerror("エラー", "ステーションを選択してください", parent=dialog)
@@ -497,6 +502,7 @@ class ReservationTabMixin:
                 'start': start,
                 'end': end,
                 'title': title_var.get().strip(),
+                **read_margins(),
             }
             if existing and existing.get('source') == 'freeword':
                 # フリーワード由来の予約をダイアログで編集したら、以後は手動管理の

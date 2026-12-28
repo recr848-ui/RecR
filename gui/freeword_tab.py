@@ -265,6 +265,9 @@ class FreewordTabMixin:
             text="番組名・概要・出演者のいずれかに含む番組を除きます。空白で区切ると、どれか1つでも含めば除きます。",
             style="Sub.TLabel", wraplength=720
         ).grid(row=6, column=0, columnspan=2, sticky=tk.W)
+        ttk.Label(conditions_frame, text="マージン：").grid(row=7, column=0, sticky=tk.W, pady=(8, 2))
+        margin_frame, read_margins = self._create_margin_selectors(conditions_frame, data)
+        margin_frame.grid(row=7, column=1, sticky=tk.W, pady=(8, 2))
         conditions_frame.columnconfigure(0, minsize=110)
 
         def update_condition_states():
@@ -394,7 +397,7 @@ class FreewordTabMixin:
                 messagebox.showerror("エラー", error, parent=dialog)
                 return
 
-            new_data = {'keyword': keyword, 'stations': stations, **conditions}
+            new_data = {'keyword': keyword, 'stations': stations, **conditions, **read_margins()}
             if existing:
                 self.manager.update_freeword(existing['id'], new_data)
                 freeword = self.manager.get_freeword(existing['id'])

@@ -129,9 +129,11 @@ class RadikoManager(
         # そのため取得区間をこの数だけ分割し、別セッションで並列取得することで
         # 実質的にこの倍数分ダウンロードを高速化する
         self.timefree_parallel_splits = 4
-        # 予約録音の開始・終了時刻に前後に足す余白秒数（GUI側の設定で0/15/30/45/60/90/120
-        # から選択可能。番組表の時刻と実際の配信のわずかなズレで冒頭・末尾が欠けるのを防ぐ）
-        self.recording_margin_seconds = 0
+        # 予約録音の開始前・終了後に足す余白秒数（GUI側の設定で0/15/30/45/60/90/120から
+        # 選択可能。番組表の時刻と実際の配信のわずかなズレで冒頭・末尾が欠けるのを防ぐ）。
+        # 予約に margin_before / margin_after があれば、その予約はそちらを使う
+        self.recording_margin_before_seconds = 0
+        self.recording_margin_after_seconds = 0
         # 開始猶予を過ぎても始まらなかった予約の (予約ID, 対象日)。ログを1回だけ出すため
         self._missed_start_logged = set()
 

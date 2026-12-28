@@ -209,6 +209,7 @@ class FreewordMixin:
         if not freewords or not programs:
             return []
         freeword_ids = {fw['id'] for fw in freewords}
+        freewords_by_id = {fw['id']: fw for fw in freewords}
 
         now = datetime.now()
         # その枠でキーワードに一致した未来の番組: (局, 実際の放送日, 開始時刻) -> (番組, フリーワード)
@@ -295,6 +296,13 @@ class FreewordMixin:
                 end = program.get('end')
                 existing = pending_by_slot.get(slot)
                 if existing is not None:
+                    # マージンは、その予約を作ったキーワードの今の指定に合わせる
+                    source = freewords_by_id.get(existing.get('keyword_id'), matched)
+                    margins = {key: source.get(key) for key in ('margin_before', 'margin_after')}
+                    if any(existing.get(key) != value for key, value in margins.items()):
+                        existing.update(margins)
+                        if existing not in changed:
+                            changed.append(existing)
                     if existing.get('title') != title or existing.get('end') != end:
                         logger.info(
                             f"フリーワード予約を番組表に合わせて更新しました: {station} {date_iso} {start} "
@@ -302,7 +310,8 @@ class FreewordMixin:
                         )
                         existing['title'] = title
                         existing['end'] = end
-                        changed.append(existing)
+                        if existing not in changed:
+                            changed.append(existing)
                     continue
                 weekday = datetime.strptime(date_iso, "%Y-%m-%d").weekday()
                 if slot in occupied_slots or (weekday, start) in occupied_weekly:
@@ -317,6 +326,8 @@ class FreewordMixin:
                     'title': title,
                     'source': 'freeword',
                     'keyword_id': matched['id'],
+                    'margin_before': matched.get('margin_before'),
+                    'margin_after': matched.get('margin_after'),
                     'enabled': True,
                     'last_run_date': None,
                 }

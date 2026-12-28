@@ -23,7 +23,7 @@ def test_valid_export_is_kept_as_is():
     weekly = _reservation(id='r2', repeat='weekly', weekday=3,
                           auto_recovery={'occurrence': '2026-12-24', 'attempts': 1})
     data = {
-        'settings': {'recording_format': 'm4a', 'recording_margin_seconds': 15, 'output_dir': r'D:\録音'},
+        'settings': {'recording_format': 'm4a', 'recording_margin_before_seconds': 15, 'output_dir': r'D:\録音'},
         'reservations': [_reservation(), weekly],
         'freeword_keywords': [_freeword(), _freeword(id='f2', weekdays=[0, 6], time_from='22:00', time_to='24:00')],
     }
@@ -32,6 +32,12 @@ def test_valid_export_is_kept_as_is():
     assert result['reservations'] == data['reservations']
     assert result['freewords'] == data['freeword_keywords']
     assert result['skipped'] == []
+
+
+def test_shared_margin_of_old_export_becomes_both_sides():
+    settings = clean_import({'settings': {'recording_margin_seconds': 45}})['settings']
+    assert settings['recording_margin_before_seconds'] == 45
+    assert settings['recording_margin_after_seconds'] == 45
 
 
 def test_flat_old_format_leaves_reservations_alone():

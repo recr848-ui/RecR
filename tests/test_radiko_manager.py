@@ -290,7 +290,8 @@ def test_get_due_reservations_returns_occurrence_iso_matching_scheduled_date(man
 def test_get_due_reservations_margin_triggers_before_scheduled_start(manager):
     # マージン無しではまだ「未来」で対象外の予約が、マージンを付けると
     # record_start_dt が繰り上がって対象に入ることを確認する。
-    manager.recording_margin_seconds = 30
+    manager.recording_margin_before_seconds = 30
+    manager.recording_margin_after_seconds = 30
     now = datetime.now()
     start = now + timedelta(seconds=20)
     end = now + timedelta(minutes=30)
@@ -303,7 +304,8 @@ def test_get_due_reservations_margin_triggers_before_scheduled_start(manager):
 
 
 def test_get_due_reservations_margin_extends_record_end_dt(manager):
-    manager.recording_margin_seconds = 30
+    manager.recording_margin_before_seconds = 30
+    manager.recording_margin_after_seconds = 30
     now = datetime.now()
     start = now - timedelta(seconds=30)
     end = now + timedelta(minutes=5)
@@ -330,7 +332,8 @@ def test_get_due_reservations_margin_crosses_midnight(manager, monkeypatch, repe
             return cls.current
 
     monkeypatch.setattr("utils.radiko_manager.storage.datetime", _Clock)
-    manager.recording_margin_seconds = 90
+    manager.recording_margin_before_seconds = 90
+    manager.recording_margin_after_seconds = 90
     reservation = manager.add_reservation({
         "station": "NHK-FM", "repeat": repeat, "date_iso": "2026-12-29", "weekday": 1,
         "start": "00:00", "end": "00:30", "title": "0時の番組",
@@ -346,6 +349,41 @@ def test_get_due_reservations_margin_crosses_midnight(manager, monkeypatch, repe
     manager.mark_reservation_run(reservation["id"], occurrence_iso)
     _Clock.current = datetime(2026, 12, 29, 0, 0, 30)
     assert manager.get_due_reservations() == []
+
+
+@pytest.mark.parametrize("own, expected", [
+    ({}, (30, 90)),
+    ({"margin_before": None, "margin_after": None}, (30, 90)),
+    ({"margin_before": 0}, (0, 90)),
+    ({"margin_after": 120}, (30, 120)),
+])
+def test_reservation_margins_override_settings(manager, own, expected):
+    manager.recording_margin_before_seconds = 30
+    manager.recording_margin_after_seconds = 90
+    now = datetime.now()
+    start = (now - timedelta(seconds=40)).replace(second=0, microsecond=0)
+    end = start + timedelta(minutes=10)
+    manager.add_reservation({
+        "station": "NHK-FM", "repeat": "once", "date_iso": start.date().isoformat(),
+        "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"), **own,
+    })
+    (_, record_start_dt, record_end_dt, _), = manager.get_due_reservations()
+    assert (start - record_start_dt, record_end_dt - end) == tuple(timedelta(seconds=s) for s in expected)
+
+
+def test_freeword_margins_are_copied_to_its_reservations(manager):
+    start = (datetime.now() + timedelta(days=1)).replace(hour=12, minute=0)
+    programs = [{"date_iso": start.date().isoformat(), "start": "12:00", "end": "12:30", "title": "朗読の時間"}]
+    freeword = manager.add_freeword({"keyword": "朗読", "stations": ["NHK-FM"], "margin_after": 120})
+    manager.scan_freewords_for_station("NHK-FM", programs)
+    reservation, = manager.load_reservations()
+    assert (reservation["margin_before"], reservation["margin_after"]) == (None, 120)
+
+    # キーワードの指定を変えると、まだ録音していない自動予約にも反映する
+    manager.update_freeword(freeword["id"], {"margin_before": 60, "margin_after": None})
+    manager.scan_freewords_for_station("NHK-FM", programs)
+    reservation, = manager.load_reservations()
+    assert (reservation["margin_before"], reservation["margin_after"]) == (60, None)
 
 
 # --- download concurrency helpers --------------------------------------------

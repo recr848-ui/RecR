@@ -328,6 +328,11 @@ class SettingsMenuMixin:
         番組表の時刻と実際の配信のわずかなズレで、予約録音の冒頭・末尾が
         欠けてしまうのを防ぐため、開始前・終了後にこの秒数だけ余分に録音する。
         """
-        seconds = self.recording_margin_var.get()
-        self.manager.recording_margin_seconds = seconds
-        self.manager.save_settings({'recording_margin_seconds': seconds})
+        before = self.recording_margin_before_var.get()
+        after = self.recording_margin_after_var.get()
+        self.manager.recording_margin_before_seconds = before
+        self.manager.recording_margin_after_seconds = after
+        self.manager.save_settings({
+            'recording_margin_before_seconds': before,
+            'recording_margin_after_seconds': after,
+        })

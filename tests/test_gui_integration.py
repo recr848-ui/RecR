@@ -1750,7 +1750,8 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
         ("bitrate_var", "320", "_on_bitrate_changed"),
         ("filename_pattern_var", "title_date", "_on_filename_pattern_changed"),
         ("default_station_var", "TBSラジオ", "_on_default_station_changed"),
-        ("recording_margin_var", 45, "_on_recording_margin_changed"),
+        ("recording_margin_before_var", 45, "_on_recording_margin_changed"),
+        ("recording_margin_after_var", 90, "_on_recording_margin_changed"),
         ("prevent_sleep_var", False, "_on_prevent_sleep_changed"),
         ("auto_recover_missed_var", False, "_on_auto_recover_missed_changed"),
         ("schedule_font_size_var", "large", "_on_schedule_font_size_changed"),
@@ -1769,7 +1770,24 @@ def test_every_menu_setting_survives_restart(app, monkeypatch):
     assert restarted.SCHEDULE_FETCH_DAYS == 7
     assert restarted.SCHEDULE_STALE_THRESHOLD_DAYS == 2
     assert restarted.manager.max_concurrent_timefree_downloads == 6
-    assert restarted.manager.recording_margin_seconds == 45
+    assert restarted.manager.recording_margin_before_seconds == 45
+    assert restarted.manager.recording_margin_after_seconds == 90
+
+
+def test_shared_margin_from_older_version_applies_to_both_sides(app):
+    app.manager.save_settings({'recording_margin_seconds': 90})
+    restarted = _restart_app(app)
+    assert restarted.manager.recording_margin_before_seconds == 90
+    assert restarted.manager.recording_margin_after_seconds == 90
+
+
+def test_margin_selectors_follow_settings_unless_chosen(app):
+    app.manager.recording_margin_after_seconds = 90
+    frame, read = app._create_margin_selectors(app.root, {'margin_before': 30})
+    assert read() == {'margin_before': 30, 'margin_after': None}
+    after = [w for w in frame.winfo_children() if isinstance(w, ttk.Combobox)][1]
+    assert after.get() == "設定に合わせる（90秒）"
+    frame.destroy()
 
 
 def test_dialog_settings_survive_restart(app):
