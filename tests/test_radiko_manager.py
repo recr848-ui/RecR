@@ -319,6 +319,35 @@ def test_get_due_reservations_margin_extends_record_end_dt(manager):
     assert record_end_dt == expected_end + timedelta(seconds=30)
 
 
+@pytest.mark.parametrize("repeat", ["once", "weekly"])
+def test_get_due_reservations_margin_crosses_midnight(manager, monkeypatch, repeat):
+    # 0:00開始の番組は、前のマージンの分だけ前日のうちに録音を始める
+    class _Clock(datetime):
+        current = datetime(2026, 12, 28, 23, 58, 0)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr("utils.radiko_manager.storage.datetime", _Clock)
+    manager.recording_margin_seconds = 90
+    reservation = manager.add_reservation({
+        "station": "NHK-FM", "repeat": repeat, "date_iso": "2026-12-29", "weekday": 1,
+        "start": "00:00", "end": "00:30", "title": "0時の番組",
+    })
+    assert manager.get_due_reservations() == []  # 23:58:00 はまだマージンの前
+
+    _Clock.current = datetime(2026, 12, 28, 23, 58, 45)
+    (_, record_start_dt, _, occurrence_iso), = manager.get_due_reservations()
+    assert record_start_dt == datetime(2026, 12, 28, 23, 58, 30)
+    assert occurrence_iso == "2026-12-29"
+
+    # 録音を始めた回は、日付が変わっても二重に始めない
+    manager.mark_reservation_run(reservation["id"], occurrence_iso)
+    _Clock.current = datetime(2026, 12, 29, 0, 0, 30)
+    assert manager.get_due_reservations() == []
+
+
 # --- download concurrency helpers --------------------------------------------
 
 class _FakeThread:

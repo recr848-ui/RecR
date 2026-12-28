@@ -165,21 +165,16 @@ class StorageMixin:
             data['last_result'] = result
         self.update_reservation(reservation_id, data)
 
-    def _reservation_occurrence_date(self, reservation, now):
-        """予約が今日実行されるべきものかどうかを判定し、対象日を返す（対象外ならNone）"""
+    def _reservation_occurs_on(self, reservation, date):
+        """予約の回が date（開始日）にあるかどうかを判定する"""
         if reservation.get('repeat') == 'weekly':
-            if reservation.get('weekday') == now.weekday():
-                return now.date()
-            return None
+            return reservation.get('weekday') == date.weekday()
 
-        date_iso = reservation.get('date_iso')
-        if not date_iso:
-            return None
         try:
-            target = datetime.strptime(date_iso, "%Y-%m-%d").date()
+            target = datetime.strptime(reservation.get('date_iso') or '', "%Y-%m-%d").date()
         except (TypeError, ValueError):
-            return None
-        return target if target == now.date() else None
+            return False
+        return target == date
 
     def get_due_reservations(self):
         """今まさに開始すべき（開始時刻を過ぎて猶予時間内であり、終了時刻はまだ来ていない）
@@ -200,44 +195,46 @@ class StorageMixin:
             if not res.get('enabled', True):
                 continue
 
-            occurrence_date = self._reservation_occurrence_date(res, now)
-            if occurrence_date is None:
-                continue
-            occurrence_iso = occurrence_date.isoformat()
-            if res.get('last_run_date') == occurrence_iso:
-                continue
+            # 0:00開始などはマージンで録音開始が前日になるため、翌日の回も調べる
+            for occurrence_date in (now.date(), now.date() + timedelta(days=1)):
+                if not self._reservation_occurs_on(res, occurrence_date):
+                    continue
+                occurrence_iso = occurrence_date.isoformat()
+                if res.get('last_run_date') == occurrence_iso:
+                    continue
 
-            try:
-                start_dt = datetime.combine(
-                    occurrence_date,
-                    datetime.strptime(res['start'], "%H:%M").time()
-                )
-                end_dt = datetime.combine(
-                    occurrence_date,
-                    datetime.strptime(res['end'], "%H:%M").time()
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
-            if end_dt <= start_dt:
-                end_dt += timedelta(days=1)
-
-            record_start_dt = start_dt - margin
-            record_end_dt = end_dt + margin
-
-            grace_end = record_start_dt + timedelta(seconds=self.RESERVATION_GRACE_SECONDS)
-            if record_start_dt <= now <= grace_end and now < record_end_dt:
-                due.append((res, record_start_dt, record_end_dt, occurrence_iso))
-            elif grace_end < now < record_end_dt:
-                # 録音中なら直前の巡回で last_run_date が入らないまま進行中なだけなので除く
-                key = (res.get('id'), occurrence_iso)
-                if key not in self._missed_start_logged and not self.is_recording_active(
-                    res.get('station'), reservation_id=res.get('id')
-                ):
-                    self._missed_start_logged.add(key)
-                    logger.warning(
-                        f"予約の開始猶予（{self.RESERVATION_GRACE_SECONDS}秒）を過ぎても録音が始まりませんでした: "
-                        f"{res.get('station')} {occurrence_iso} {res.get('start')} {res.get('title')}"
+                try:
+                    start_dt = datetime.combine(
+                        occurrence_date,
+                        datetime.strptime(res['start'], "%H:%M").time()
                     )
+                    end_dt = datetime.combine(
+                        occurrence_date,
+                        datetime.strptime(res['end'], "%H:%M").time()
+                    )
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if end_dt <= start_dt:
+                    end_dt += timedelta(days=1)
+
+                record_start_dt = start_dt - margin
+                record_end_dt = end_dt + margin
+
+                # 猶予は番組の開始時刻から数える（マージンを大きくしても、遅れて起動できる幅を減らさない）
+                grace_end = start_dt + timedelta(seconds=self.RESERVATION_GRACE_SECONDS)
+                if record_start_dt <= now <= grace_end and now < record_end_dt:
+                    due.append((res, record_start_dt, record_end_dt, occurrence_iso))
+                elif grace_end < now < record_end_dt:
+                    # 録音中なら直前の巡回で last_run_date が入らないまま進行中なだけなので除く
+                    key = (res.get('id'), occurrence_iso)
+                    if key not in self._missed_start_logged and not self.is_recording_active(
+                        res.get('station'), reservation_id=res.get('id')
+                    ):
+                        self._missed_start_logged.add(key)
+                        logger.warning(
+                            f"予約の開始猶予（{self.RESERVATION_GRACE_SECONDS}秒）を過ぎても録音が始まりませんでした: "
+                            f"{res.get('station')} {occurrence_iso} {res.get('start')} {res.get('title')}"
+                        )
 
         return due
 

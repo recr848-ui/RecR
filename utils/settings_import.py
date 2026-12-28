@@ -84,7 +84,7 @@ SETTING_CHECKS = {
     ),
     'recording_format': _is_one_of('aac', 'mp3', 'm4a'),
     'mp3_bitrate': _is_bitrate,
-    'recording_margin_seconds': _is_int(0, 60),
+    'recording_margin_seconds': _is_int(0, 120),
     'max_concurrent_timefree_downloads': _is_int(1, 10),
     'schedule_font_size': _is_one_of('small', 'medium', 'large'),
     'output_dir': _is_folder,
