@@ -35,6 +35,7 @@ class SettingsMenuMixin:
         settings_menu = tk.Menu(menubar, tearoff=0)
         settings_menu.add_command(label="設定...", command=self._open_settings_dialog)
         settings_menu.add_command(label="CMフィンガープリント取得...", command=self._open_cm_fp_dialog)
+        settings_menu.add_command(label="NHKの地域局...", command=self._open_nhk_stations_dialog)
         menubar.add_cascade(label="設定", menu=settings_menu)
 
         help_menu = tk.Menu(menubar, tearoff=0)

@@ -61,25 +61,29 @@ class AreaWatchMixin:
         return "通信状況をご確認ください。"
 
     def _on_area_changed(self):
-        """エリアが変わって局一覧が取り直された（メインスレッドで実行）
-
-        局を選ぶ欄・チェックボックスを新しい局一覧で作り直し、
-        新しいエリアの局の番組表を取得する。
-        """
-        stations = self.manager.get_stations()
+        """エリアが変わって局一覧が取り直された（メインスレッドで実行）"""
         if hasattr(self, 'area_label'):
             self.area_label.config(text=self._area_label_text())
+        self._reload_station_lists()
+
+    def _reload_station_lists(self, fetch=True):
+        """局を選ぶ欄・チェックボックスを今の局一覧で作り直し、fetch なら新しい局の番組表を取得する"""
+        stations = self.manager.get_stations()
         if hasattr(self, 'station_combo'):
             self.station_combo.config(values=stations)
         if hasattr(self, 'search_station_grid'):
             self._build_search_station_checkboxes()
 
-        # 選んでいた局が新しいエリアに無ければ、新しいエリアの局に切り替える
+        # 選んでいた局が一覧から無くなれば、一覧にある局に切り替える
         fallback = "NHK-FM" if "NHK-FM" in stations else (stations[0] if stations else "")
         if self.schedule_station_var.get() not in stations:
             self.schedule_station_var.set(fallback)
             self.load_schedule_for_current_station()
 
-        # 新しいエリアの局は番組表のキャッシュが無いので取得する
+        if fetch:
+            self._fetch_missing_schedules()
+
+    def _fetch_missing_schedules(self):
+        """番組表のキャッシュが無い（足りない）局の番組表を取得する"""
         if not self._stale_refresh_in_progress and not self._full_refresh_in_progress:
             self._refresh_stale_stations()

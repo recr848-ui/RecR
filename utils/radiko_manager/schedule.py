@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 
-from utils import reservation_logic
+from utils import nhk_live, reservation_logic
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,9 @@ class ScheduleFetchMixin:
         """
         if cancel_event is not None and cancel_event.is_set():
             return []
+
+        if nhk_live.is_station_id(station_id):
+            return nhk_live.fetch_day_programs(station_id, target_date, cancel_event)
 
         date_str = target_date.strftime("%Y%m%d")
         date_label = f"{target_date.month}/{target_date.day}({self.WEEKDAY_JA[target_date.weekday()]})"
@@ -140,7 +143,7 @@ class ScheduleFetchMixin:
         """
         logger.info(f"番組表取得開始: {station_name} ({days}日分)")
         try:
-            station_id = self.station_mapping.get(station_name)
+            station_id = self.get_station_id(station_name)
             if not station_id:
                 logger.warning(f"番組表取得失敗: 局が見つかりません ({station_name})")
                 return []
@@ -151,6 +154,10 @@ class ScheduleFetchMixin:
             # （取得しないと、今夜の深夜番組が番組表から消えてしまう）
             if reservation_logic.broadcast_date(now) < now.date():
                 target_dates.insert(0, now - timedelta(days=1))
+            if nhk_live.is_station_id(station_id):
+                # NHKの番組表は radiko より先の日数が少ない
+                last_date = now.date() + timedelta(days=nhk_live.PROGRAM_DAYS_AHEAD)
+                target_dates = [d for d in target_dates if d.date() <= last_date]
             programs = self._fetch_days_parallel(station_id, target_dates, cancel_event)
 
             logger.info(f"番組表取得完了: {station_name} ({len(programs)}件)")
@@ -175,7 +182,7 @@ class ScheduleFetchMixin:
         """
         logger.info(f"タイムフリー番組表取得開始: {station_name} (過去{days_back}日分)")
         try:
-            station_id = self.station_mapping.get(station_name)
+            station_id = self.get_station_id(station_name)
             if not station_id:
                 logger.warning(f"タイムフリー番組表取得失敗: 局が見つかりません ({station_name})")
                 return []

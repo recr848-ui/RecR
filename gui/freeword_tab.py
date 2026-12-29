@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from gui import guide_text
+from utils import nhk_live
 
 from utils.radiko_manager import (
     WEEKDAY_LABELS, describe_freeword_conditions, freeword_exclusion_reason, parse_hhmm,
@@ -187,8 +188,16 @@ class FreewordTabMixin:
 
         selected_stations = set(data.get('stations', []))
         columns = 5
-        for i, station in enumerate(self.manager.get_stations()):
-            var = tk.BooleanVar(value=(station in selected_stations) if existing else True)
+        stations = self.manager.get_stations()
+        # 無効にしたキーワードだけが使っているNHKの地域局も、保存で消えないように出す
+        stations += [s for s in nhk_live.all_stations() if s in selected_stations and s not in stations]
+        for i, station in enumerate(stations):
+            # 新しいキーワードでは、追加したNHKの地域局は外しておく
+            # （全国放送の番組が、地域の数だけ予約されないように）
+            var = tk.BooleanVar(
+                value=(station in selected_stations) if existing
+                else station in self.manager.station_mapping
+            )
             station_vars[station] = var
             ttk.Checkbutton(
                 checkbox_grid, text=station, variable=var

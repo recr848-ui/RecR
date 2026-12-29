@@ -7,8 +7,9 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
+from utils import nhk_live
 from utils.radiko_manager.audio import _frame_to_pcm
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,8 @@ class RecordingMixin:
         return self._unique_output_path(path)
 
     def start_recording(self, station, duration, file_format="aac", mp3_bitrate=192, on_complete=None,
-                         title=None, filename_pattern=None, metadata=None, reservation_id=None):
+                         title=None, filename_pattern=None, metadata=None, reservation_id=None,
+                         start_at=None):
         """ラジコストリームの録音を開始する（同じ局を含め、複数を同時に録音できる）
 
         Args:
@@ -114,6 +116,9 @@ class RecordingMixin:
             reservation_id (str または None): 予約録音から呼ばれた場合の予約ID。
                 is_recording_active(station, reservation_id=...) で、どの予約が
                 録音中かを区別するために使う。手動録音の場合はNone
+            start_at (datetime または None): 録音したい範囲の先頭。らじる★らじるの局は
+                配信を少しさかのぼれるため、開始が遅れてもここから録音する（radikoでは無視する）。
+                未指定なら現在から
 
         Returns:
             (bool, str または None): (録音開始に成功したか, 保存先ファイルパス文字列)。
@@ -123,7 +128,7 @@ class RecordingMixin:
             logger.warning(f"録音開始スキップ: {station} のこの予約は既に録音中です")
             return False, None
 
-        station_id = self.station_mapping.get(station)
+        station_id = self.get_station_id(station)
         if not station_id:
             logger.warning(f"録音開始失敗: 局が見つかりません ({station})")
             return False, None
@@ -132,25 +137,27 @@ class RecordingMixin:
             logger.warning(f"録音開始失敗: 未対応のフォーマットです ({file_format})")
             return False, None
 
-        try:
-            auth_token = self._ensure_authenticated()
-            if not self.is_station_in_area(station):
-                # 認証でエリアが変わったと分かり、この局が聴けなくなった（配信URLは403になる）
-                logger.warning(
-                    f"録音開始失敗: {station} は現在のエリア（{self.area_name}）では聴けません"
-                    "（接続元のエリアが変わった可能性があります）"
-                )
+        auth_token = playlist_base_url = None
+        if not nhk_live.is_station_id(station_id):
+            try:
+                auth_token = self._ensure_authenticated()
+                if not self.is_station_in_area(station):
+                    # 認証でエリアが変わったと分かり、この局が聴けなくなった（配信URLは403になる）
+                    logger.warning(
+                        f"録音開始失敗: {station} は現在のエリア（{self.area_name}）では聴けません"
+                        "（接続元のエリアが変わった可能性があります）"
+                    )
+                    return False, None
+                # エリアが変わると、NHKの局は radiko から らじる★らじる に切り替わることがある
+                station_id = self.get_station_id(station)
+                if not nhk_live.is_station_id(station_id):
+                    playlist_base_url = self._get_live_playlist_url(station_id)
+            except Exception:
+                logger.exception(f"Error preparing recording for {station}")
                 return False, None
-            playlist_base_url = self._get_live_playlist_url(station_id)
-        except Exception:
-            logger.exception(f"Error preparing recording for {station}")
-            return False, None
 
-        if not playlist_base_url:
-            return False, None
-
-        lsid = uuid.uuid4().hex
-        playlist_url = f"{playlist_base_url}?station_id={station_id}&l=15&lsid={lsid}&type=b"
+            if not nhk_live.is_station_id(station_id) and not playlist_base_url:
+                return False, None
 
         # "aac"形式はセグメントの生バイト列（ADTS AACストリーム）をそのまま連結するため
         # MP4コンテナではなく .aac 拡張子にする
@@ -161,13 +168,26 @@ class RecordingMixin:
         output_path = self._unique_output_path(self.output_dir / filename)
 
         stop_event = threading.Event()
-        headers = {"X-Radiko-AuthToken": auth_token}
-        segment_iter = self._iter_live_segments(playlist_url, headers, stop_event)
+        if nhk_live.is_station_id(station_id):
+            now = datetime.now(timezone.utc)
+            segment_iter = self._iter_nhk_live_segments(
+                station_id, stop_event,
+                start_at=start_at.astimezone(timezone.utc) if start_at else now,
+                end_at=now + timedelta(minutes=duration),
+            )
+            # 配信は遅れて届くので、経過時間ではなく配信の時刻で打ち切る
+            duration_seconds = None
+        else:
+            lsid = uuid.uuid4().hex
+            playlist_url = f"{playlist_base_url}?station_id={station_id}&l=15&lsid={lsid}&type=b"
+            headers = {"X-Radiko-AuthToken": auth_token}
+            segment_iter = self._iter_live_segments(playlist_url, headers, stop_event)
+            duration_seconds = duration * 60
         thread = threading.Thread(
             target=self._recording_worker,
             args=(
                 segment_iter, stop_event,
-                output_path, file_format, mp3_bitrate, duration * 60, station, on_complete,
+                output_path, file_format, mp3_bitrate, duration_seconds, station, on_complete,
                 metadata,
             ),
             kwargs={'registry_key': str(output_path)},

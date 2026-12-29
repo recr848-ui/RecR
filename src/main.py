@@ -48,6 +48,7 @@ from gui.freeword_tab import FreewordTabMixin
 from gui.files_tab import FilesTabMixin
 from gui.cm_fingerprint import CmFingerprintMixin
 from gui.area_watch import AreaWatchMixin
+from gui.nhk_stations import NhkStationsMixin
 from gui.disk_watch import DiskWatchMixin
 
 setup_logging()
@@ -76,6 +77,7 @@ class RecRApp(
     FilesTabMixin,
     CmFingerprintMixin,
     AreaWatchMixin,
+    NhkStationsMixin,
     DiskWatchMixin,
 ):
     # 番組表グリッドのレイアウト定数（縦軸=時刻、横軸=日付）

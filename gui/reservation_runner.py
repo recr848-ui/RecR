@@ -160,7 +160,7 @@ class ReservationRunnerMixin:
                 continue
 
             started_any = True
-            if self._start_reservation_recording(reservation, end_dt, occurrence_iso):
+            if self._start_reservation_recording(reservation, end_dt, occurrence_iso, start_dt=start_dt):
                 continue
 
             # 開始に失敗した（開始時刻ちょうどの瞬断・認証エラー等）。ここで諦めると
@@ -203,11 +203,12 @@ class ReservationRunnerMixin:
             "PCの場所やネットワーク（VPN・テザリング等）が変わると、radikoのエリアも変わります。"
         )
 
-    def _start_reservation_recording(self, reservation, end_dt, occurrence_iso):
+    def _start_reservation_recording(self, reservation, end_dt, occurrence_iso, start_dt=None):
         """予約 reservation の録音を、今から end_dt までの長さで開始する
 
         予約の開始時刻が来たとき（_check_due_reservations）と、開始失敗・途中中断の後に
         残りを録り直すとき（_resume_reservation_recording）の両方から呼ばれる。
+        start_dt（録音を始める予定だった時刻）は最初の開始でだけ渡す。
 
         Returns:
             bool: 録音を開始できたか
@@ -231,6 +232,7 @@ class ReservationRunnerMixin:
                 station, program=program, fallback_title=reservation_title
             ),
             reservation_id=reservation['id'],
+            start_at=start_dt,
             on_complete=lambda had_data, path, error, rid=reservation['id'], occ=occurrence_iso, st=station:
                 self.root.after(
                     0, self._on_reservation_recording_complete, rid, occ, st, had_data, path, error, end_dt

@@ -112,7 +112,7 @@ class ScheduleCacheMixin:
         """
         with self._schedule_cache_lock:
             cache = self._load_cache_file()
-            current_stations = set(self.station_mapping.keys())
+            current_stations = set(self.get_stations())
 
             removed = []
             for key in list(cache.keys()):

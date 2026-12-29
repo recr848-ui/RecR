@@ -204,8 +204,15 @@ class SettingsDialogMixin:
         section(right, "その他")
         stations = self.manager.get_stations()
         default_station_var = tk.StringVar(value=self.default_station_var.get())
-        field(right, "起動時の局", ttk.Combobox(
+        default_station_combo = ttk.Combobox(
             right, textvariable=default_station_var, values=stations, state="readonly", width=22
+        )
+        field(right, "起動時の局", default_station_combo)
+        field(right, "NHKの地域局", ttk.Button(
+            right, text="局を選ぶ…", command=lambda: self._open_nhk_stations_dialog(
+                parent=dialog,
+                on_change=lambda: default_station_combo.configure(values=self.manager.get_stations()),
+            )
         ))
         frame, downloads_var = number_entry(
             right, self.manager.max_concurrent_timefree_downloads, "件（1〜10）"

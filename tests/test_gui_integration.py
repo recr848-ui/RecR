@@ -2671,3 +2671,46 @@ def test_import_asks_before_using_a_network_output_dir(app, monkeypatch, tmp_pat
     settings = app.manager.load_settings()
     assert settings['prevent_sleep'] is False
     assert settings.get('output_dir') == (folder if accept else None)
+
+
+def _checkbuttons(dialog):
+    return [w for w in _walk(dialog) if isinstance(w, ttk.Checkbutton)]
+
+
+def test_nhk_stations_dialog_adds_stations(app):
+    app.manager.station_mapping = {"NHK AM（東京）": "JOAK", "TBSラジオ": "TBS"}
+
+    dialog = app._open_nhk_stations_dialog()
+    boxes = _checkbuttons(dialog)
+    assert len(boxes) == 16
+    assert [str(b.cget("state")) for b in boxes].count("disabled") == 1  # radikoにある東京のAM
+    next(b for b in boxes if b.grid_info()["row"] == 8 and b.grid_info()["column"] == 2).invoke()  # 福岡のFM
+    _press(dialog, "保存")
+
+    assert app.manager.load_settings()['nhk_live_stations'] == ["NHK FM（福岡）"]
+    assert list(app.station_combo.cget("values")) == ["NHK AM（東京）", "TBSラジオ", "NHK FM（福岡）"]
+
+
+def test_nhk_stations_dialog_cancel_changes_nothing(app):
+    dialog = app._open_nhk_stations_dialog()
+    _checkbuttons(dialog)[-1].invoke()
+    _press(dialog, "キャンセル")
+
+    assert 'nhk_live_stations' not in app.manager.load_settings()
+
+
+def test_new_freeword_does_not_select_added_nhk_stations(app):
+    app.manager.station_mapping = {"TBSラジオ": "TBS"}
+    app.manager.save_settings({'nhk_live_stations': ["NHK FM（福岡）"]})
+
+    app._open_freeword_dialog()
+    dialog = _latest_toplevel(app)
+    try:
+        checked = {
+            str(b.cget("text")): bool(int(app.root.getvar(str(b.cget("variable")))))
+            for b in _checkbuttons(dialog)
+        }
+        assert checked["TBSラジオ"] is True
+        assert checked["NHK FM（福岡）"] is False
+    finally:
+        dialog.destroy()

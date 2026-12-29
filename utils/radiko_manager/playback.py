@@ -6,10 +6,12 @@ import math
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 import numpy as np
 
+from utils import nhk_live
 from utils.radiko_manager.audio import _LiveAudioBuffer
 from utils.radiko_manager.audio import _PCM_BYTES_PER_FRAME
 from utils.radiko_manager.audio import _frame_to_pcm
@@ -55,37 +57,45 @@ class PlaybackMixin:
         Returns:
             bool: 再生開始に成功した場合True
         """
-        station_id = self.station_mapping.get(station_name)
+        station_id = self.get_station_id(station_name)
         if not station_id:
             return False
 
         self.stop_playback()
 
-        try:
-            auth_token = self._ensure_authenticated()
-            if not self.is_station_in_area(station_name):
-                # 認証でエリアが変わったと分かり、この局が聴けなくなった（配信URLは403になる）
-                logger.warning(
-                    f"再生開始失敗: {station_name} は現在のエリア（{self.area_name}）では聴けません"
-                    "（接続元のエリアが変わった可能性があります）"
-                )
+        auth_token = playlist_url = None
+        if not nhk_live.is_station_id(station_id):
+            try:
+                auth_token = self._ensure_authenticated()
+                if not self.is_station_in_area(station_name):
+                    # 認証でエリアが変わったと分かり、この局が聴けなくなった（配信URLは403になる）
+                    logger.warning(
+                        f"再生開始失敗: {station_name} は現在のエリア（{self.area_name}）では聴けません"
+                        "（接続元のエリアが変わった可能性があります）"
+                    )
+                    return False
+                station_id = self.get_station_id(station_name)
+                if not nhk_live.is_station_id(station_id):
+                    playlist_base_url = self._get_live_playlist_url(station_id)
+                    if not playlist_base_url:
+                        return False
+                    lsid = uuid.uuid4().hex
+                    playlist_url = f"{playlist_base_url}?station_id={station_id}&l=15&lsid={lsid}&type=b"
+            except Exception:
+                logger.exception(f"Error preparing live stream for {station_name}")
                 return False
-            playlist_base_url = self._get_live_playlist_url(station_id)
-        except Exception:
-            logger.exception(f"Error preparing live stream for {station_name}")
-            return False
-
-        if not playlist_base_url:
-            return False
-
-        lsid = uuid.uuid4().hex
-        playlist_url = f"{playlist_base_url}?station_id={station_id}&l=15&lsid={lsid}&type=b"
 
         self._playback_stop_event = threading.Event()
+        segments = None
+        if nhk_live.is_station_id(station_id):
+            segments = self._iter_nhk_live_segments(
+                station_id, self._playback_stop_event,
+                start_at=datetime.now(timezone.utc) - timedelta(seconds=self.NHK_PLAYBACK_BACK_SECONDS),
+            )
         self._playback_buffer = _LiveAudioBuffer()
         fetch_thread = threading.Thread(
             target=self._playback_fetch_worker,
-            args=(playlist_url, auth_token, self._playback_stop_event, self._playback_buffer),
+            args=(playlist_url, auth_token, self._playback_stop_event, self._playback_buffer, segments),
             daemon=True,
         )
         output_thread = threading.Thread(
@@ -98,7 +108,7 @@ class PlaybackMixin:
         output_thread.start()
         return True
 
-    def _playback_fetch_worker(self, playlist_url, auth_token, stop_event, buffer):
+    def _playback_fetch_worker(self, playlist_url, auth_token, stop_event, buffer, segments=None):
         """バックグラウンドスレッドでHLSストリームを取得・デコードし、PCMを
         buffer(_LiveAudioBuffer)に貯めていく（実際の音声出力は行わない）。
 
@@ -108,11 +118,13 @@ class PlaybackMixin:
         """
         import av
 
-        headers = {"X-Radiko-AuthToken": auth_token}
+        if segments is None:
+            headers = {"X-Radiko-AuthToken": auth_token}
+            segments = self._iter_live_segments(playlist_url, headers, stop_event)
         resampler = None
 
         try:
-            for segment_bytes in self._iter_live_segments(playlist_url, headers, stop_event):
+            for segment_bytes in segments:
                 container = av.open(io.BytesIO(segment_bytes), format="aac")
                 try:
                     audio_stream = container.streams.audio[0]

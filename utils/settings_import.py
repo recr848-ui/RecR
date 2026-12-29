@@ -10,6 +10,8 @@ import uuid
 from datetime import datetime
 from pathlib import PureWindowsPath
 
+from utils import nhk_live
+
 
 def _is_text(value):
     return isinstance(value, str)
@@ -65,6 +67,10 @@ def _is_folder(value):
     return isinstance(value, str) and "\0" not in value and PureWindowsPath(value).is_absolute()
 
 
+def _is_nhk_station_list(value):
+    return isinstance(value, list) and all(_is_text(v) and v in nhk_live.all_stations() for v in value)
+
+
 def _is_bitrate(value):
     return not isinstance(value, bool) and str(value) in ("48", "64", "128", "192", "256", "320")
 
@@ -107,6 +113,7 @@ SETTING_CHECKS = {
     'cm_fp_last_run_date': _is_text,
     'cm_fp_run_pending': _is_bool,
     'cm_chapter_auto': _is_bool,
+    'nhk_live_stations': _is_nhk_station_list,
 }
 
 

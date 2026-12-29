@@ -23,6 +23,7 @@ from utils.radiko_manager.playback import PlaybackMixin
 from utils.radiko_manager.recording import RecordingMixin
 from utils.radiko_manager.metadata import MetadataMixin
 from utils.radiko_manager.schedule import ScheduleFetchMixin
+from utils.radiko_manager.nhk import NhkLiveMixin
 
 from utils.radiko_manager.audio import _LiveAudioBuffer
 from utils.radiko_manager.freeword import (
@@ -48,6 +49,7 @@ class RadikoManager(
     RecordingMixin,
     MetadataMixin,
     ScheduleFetchMixin,
+    NhkLiveMixin,
 ):
     """ラジコストリーム録音を管理"""
 
@@ -235,8 +237,8 @@ class RadikoManager(
             return None
 
     def get_stations(self):
-        """利用可能なラジコステーションを取得"""
-        return list(self.station_mapping.keys())
+        """利用可能な局の一覧（radiko の局と、追加で出すNHKの地域局）"""
+        return list(self.station_mapping.keys()) + self._extra_nhk_stations()
 
     def get_area_info(self):
         """判定された接続元エリアの情報を取得
@@ -304,8 +306,12 @@ class RadikoManager(
         return self._update_area(area_id, area_name)
 
     def is_station_in_area(self, station):
-        """局が現在のエリアの局一覧にあるか（＝今の接続元から聴けるか）"""
-        return station in self.station_mapping
+        """今の接続元から聴ける局か
+
+        radiko の局は現在のエリアの局一覧にあるもの。NHKの地域局は、radiko に無くても
+        らじる★らじるで聴ける。
+        """
+        return self.get_station_id(station) is not None
 
     def _ensure_authenticated(self):
         """ライブ再生・録音に必要な認証トークンを取得する

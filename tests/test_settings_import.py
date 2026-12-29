@@ -112,3 +112,11 @@ def test_choices_match_the_ones_the_app_offers():
 ])
 def test_is_network_path(path, expected):
     assert is_network_path(path) is expected
+
+
+def test_nhk_live_stations_are_imported_only_when_known():
+    ok = clean_import({"settings": {"nhk_live_stations": ["NHK FM（福岡）"]}})
+    bad = clean_import({"settings": {"nhk_live_stations": ["NHK FM（福岡）", "不明な局"]}})
+
+    assert ok['settings'] == {"nhk_live_stations": ["NHK FM（福岡）"]}
+    assert bad['settings'] == {} and bad['skipped'] == ["設定「nhk_live_stations」"]
