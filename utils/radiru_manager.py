@@ -193,6 +193,33 @@ class RadiruManager:
         logger.info(f"NHK聴き逃しインデックスを更新しました（{changed}件新規/変更）")
         return changed
 
+    def list_programs(self):
+        """いま聴き逃し配信にある番組（コーナー）の一覧を、番組名の順で返す
+
+        新着一覧と50音別の番組一覧の両方から集める。新着一覧の取得に失敗した場合は
+        requests の例外をそのまま送出する。
+        """
+        programs = {}
+        for c in self.fetch_new_arrivals() + self.fetch_series_list():
+            series_id, title = c.get("series_site_id"), c.get("title")
+            if not series_id or not title:
+                continue
+            programs[(series_id, c.get("corner_site_id"))] = {
+                "series_site_id": series_id,
+                "corner_site_id": c.get("corner_site_id"),
+                "title": title,
+                "corner_name": c.get("corner_name") or "",
+                "radio_broadcast": c.get("radio_broadcast") or "",
+                "thumbnail_url": c.get("thumbnail_url") or "",
+            }
+        return sorted(programs.values(),
+                      key=lambda p: (_normalize_title(p["title"]), p["corner_name"]))
+
+    @staticmethod
+    def normalize_title(text):
+        """番組名の照合・検索用に表記ゆれを吸収した文字列を返す"""
+        return _normalize_title(text)
+
     def load_index(self):
         """インデックス全体を読み込んで返す
 
@@ -286,7 +313,7 @@ class RadiruManager:
         return r.json().get("episodes", [])
 
     @staticmethod
-    def _episode_start(episode):
+    def episode_start(episode):
         """エピソードの放送開始日時を返す（分からなければNone）
 
         aa_contents_idの末尾に「2026-10-05T22:30:00+09:00_2026-10-05T23:20:00+09:00」
@@ -318,7 +345,7 @@ class RadiruManager:
         check_window = isinstance(target_date, datetime) and target_end is not None
         target_md = (target_date.month, target_date.day)
         for ep in episodes:
-            ep_start = self._episode_start(ep) if check_window else None
+            ep_start = self.episode_start(ep) if check_window else None
             if ep_start is not None:
                 if target_date <= ep_start < target_end:
                     return ep
@@ -328,7 +355,7 @@ class RadiruManager:
                 return ep
         return None
 
-    def download_episode(self, stream_url, output_path, on_progress=None):
+    def download_episode(self, stream_url, output_path, on_progress=None, stop_event=None):
         """聴き逃しのstream_url（m3u8）を音声ファイルとして保存する
 
         on_progress（callable または None）: on_progress(done_seconds, total_seconds)
@@ -338,6 +365,9 @@ class RadiruManager:
         バックグラウンドスレッドから呼ばれるため、GUI操作を行う場合は
         呼び出し側でメインスレッドへのディスパッチが必要。total_secondsは
         VODの尺が事前に分からない場合Noneになることがある。
+
+        stop_event（threading.Event または None）: セットされたら、そこまでの内容を
+        保存して正常に戻る。
 
         radikoのタイムフリーと異なり暗号化・セグメント個別取得は不要で、
         通常のHLS（AES-128暗号化、PyAV/ffmpegが自動復号）としてPyAVから
@@ -406,6 +436,8 @@ class RadiruManager:
                     try:
                         for packet in container.demux(audio_stream):
                             consecutive_demux_errors = 0
+                            if stop_event is not None and stop_event.is_set():
+                                break
                             if packet.dts is None:
                                 continue
                             duration = packet.duration or 0
@@ -442,6 +474,7 @@ class RadiruManager:
                 # 通信断で飛ばされたセグメントはエラーにならず、短いファイルがそのまま
                 # 「完了」になってしまう（実機で確認済み）。配信側の尺と突き合わせる
                 if (total_seconds is not None
+                        and not (stop_event is not None and stop_event.is_set())
                         and done_seconds < total_seconds - self.DOWNLOAD_SHORTFALL_TOLERANCE_SECONDS):
                     raise RuntimeError(
                         "通信エラーにより音声が欠落しました"

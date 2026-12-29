@@ -49,6 +49,7 @@ from gui.files_tab import FilesTabMixin
 from gui.cm_fingerprint import CmFingerprintMixin
 from gui.area_watch import AreaWatchMixin
 from gui.nhk_stations import NhkStationsMixin
+from gui.ondemand_list import OndemandListMixin
 from gui.disk_watch import DiskWatchMixin
 
 setup_logging()
@@ -78,6 +79,7 @@ class RecRApp(
     CmFingerprintMixin,
     AreaWatchMixin,
     NhkStationsMixin,
+    OndemandListMixin,
     DiskWatchMixin,
 ):
     # 番組表グリッドのレイアウト定数（縦軸=時刻、横軸=日付）
@@ -222,6 +224,8 @@ class RecRApp(
         # "局名|ft" -> {'station', 'title', 'done', 'total'}。進行中のタイムフリー
         # ダウンロードを「録音中の帯」に進捗付きで表示するための情報
         self._active_downloads = {}
+        self._ondemand_queue = []  # 聴き逃し一覧から選んだ取得待ち
+        self._ondemand_running = False
         # ダウンロードの進捗ラベルを、パネル全体を再構築せず直接書き換えるための参照
         self._download_progress_labels = {}
         self._tray_icon = None

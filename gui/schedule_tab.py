@@ -24,6 +24,10 @@ _URL_PATTERN = re.compile(r'https?://[^\s"\'<>]+')
 
 
 class ScheduleTabMixin:
+    def _update_ondemand_list_button(self):
+        is_nhk = self._is_nhk_station(self.schedule_station_var.get())
+        self.ondemand_list_button.configure(state=tk.NORMAL if is_nhk else tk.DISABLED)
+
     def setup_schedule_tab(self, parent):
         """「番組表」タブのUIをセットアップ（縦軸=時刻のラテ欄風グリッドで表示）"""
         # 操作行：番組表を更新／今週／次の週／過去7日 … エリア・文字・検索欄
@@ -40,6 +44,14 @@ class ScheduleTabMixin:
                 control_frame, text=label, value=value, variable=self.schedule_view_var,
                 style="Toggle.Toolbutton", command=self._on_schedule_view_changed
             ).pack(side=tk.LEFT, padx=(8, 0))
+
+        # NHKの局を選んでいるときだけ押せる
+        self.ondemand_list_button = ttk.Button(
+            control_frame, text="NHK聴き逃し一覧", command=self._open_ondemand_list_dialog
+        )
+        self.ondemand_list_button.pack(side=tk.LEFT, padx=(16, 0))
+        self.schedule_station_var.trace_add("write", lambda *args: self._update_ondemand_list_button())
+        self._update_ondemand_list_button()
 
         self.guide_search_var = tk.StringVar()
         self.guide_search_entry = ttk.Entry(control_frame, textvariable=self.guide_search_var, width=24)

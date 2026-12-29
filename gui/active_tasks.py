@@ -2,6 +2,7 @@
 
 import tkinter as tk
 from tkinter import ttk, messagebox
+import threading
 from datetime import datetime, timedelta
 
 from utils import reservation_logic
@@ -53,7 +54,7 @@ class ActiveTasksMixin:
         """右上パネルに表示する「タイムフリー取得中」の情報を登録する"""
         self._active_downloads[key] = {
             'key': key, 'station': station, 'ft': ft, 'title': title, 'done': 0, 'total': None,
-            'start_dt': datetime.now(),
+            'start_dt': datetime.now(), 'stop_event': threading.Event(),
         }
         self._refresh_active_recordings_panel()
 
@@ -103,6 +104,8 @@ class ActiveTasksMixin:
 
     def _format_download_status_text(self, entry):
         """帯の「進み具合」の列に出す「42%（残り約1分）」"""
+        if entry.get('waiting'):
+            return "順番待ち"
         if not entry['total']:
             return "準備中"
         text = self._format_download_progress_text(entry)
@@ -201,6 +204,8 @@ class ActiveTasksMixin:
         entry = self._active_downloads.get(key)
         if entry is None:
             return
+        # 聴き逃しの取得（と取得待ち）は、この目印で止まる
+        entry['stop_event'].set()
         self._set_app_busy(True)
         try:
             self.manager.stop_download(entry['station'], entry['ft'])

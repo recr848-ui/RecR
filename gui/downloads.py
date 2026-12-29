@@ -240,26 +240,35 @@ class DownloadsMixin:
                                      on_success):
         """NHK聴き逃しのダウンロード本体（バックグラウンドスレッド）"""
         error = None
+        entry = self._active_downloads.get(key)
+        stop_event = entry['stop_event'] if entry else threading.Event()
         try:
             self.radiru_manager.download_episode(
                 stream_url, output_path,
                 on_progress=lambda done, total, k=key: self.root.after(
                     0, self._update_active_download_progress, k, done, total
                 ),
+                stop_event=stop_event,
             )
             self.manager.write_metadata_tags(output_path, "m4a", metadata)
         except Exception as e:
             logger.exception(f"NHK聴き逃しのダウンロードに失敗しました ({title})")
             error = str(e)
         self.root.after(
-            0, self._on_nhk_radiru_download_complete, key, station, title, output_path, error, on_success
+            0, self._on_nhk_radiru_download_complete, key, station, title, output_path, error,
+            None if stop_event.is_set() else on_success, stop_event.is_set()
         )
 
-    def _on_nhk_radiru_download_complete(self, key, station, title, output_path, error, on_success):
+    def _on_nhk_radiru_download_complete(self, key, station, title, output_path, error, on_success,
+                                          stopped=False):
         """NHK聴き逃しのダウンロード終了時（メインスレッドから呼ばれる）"""
         self._unregister_active_download(key)
         if hasattr(self, 'files_tree'):
             self._refresh_files_list()
+
+        # 利用者が停止した場合は、そこまでの内容を残して何も知らせない
+        if stopped:
+            return
 
         # 途中で失敗した場合も冒頭だけのファイルが残るため、ファイルの有無
         # だけで成功扱いにせず、エラーがあれば失敗として知らせる
